@@ -1,0 +1,23 @@
+# .NET build outputs
+bin/
+obj/
+*.user
+*.suo
+*.cache
+.vs/
+TestResults/
+*.trx
+*.coverage
+
+# Runtime local vault data
+data/
+vault/
+*.db
+*.db-wal
+*.db-shm
+
+# OS / temp
+.DS_Store
+Thumbs.db
+*.tmp
+*.log

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="GameSave Cartridge Vault Logo">
+  <rect width="64" height="64" rx="14" fill="#0E1512"/>
+  <path d="M32 6L54 14V31C54 44.5 44.5 54.5 32 58C19.5 54.5 10 44.5 10 31V14L32 6Z" fill="#16211C" stroke="#22C55E" stroke-width="2.5"/>
+  <rect x="20" y="18" width="24" height="26" rx="3" fill="#0E1512" stroke="#22C55E" stroke-width="2"/>
+  <rect x="24" y="22" width="16" height="10" rx="1.5" fill="#22C55E" fill-opacity="0.22" stroke="#22C55E" stroke-width="1.5"/>
+  <line x1="25" y1="38" x2="39" y2="38" stroke="#9BB5A6" stroke-width="2" stroke-linecap="round"/>
+  <path d="M27.5 27L30.5 30L36.5 24" fill="none" stroke="#22C55E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

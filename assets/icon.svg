@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="GameSave Icon">
+  <rect width="32" height="32" rx="7" fill="#0E1512"/>
+  <path d="M16 3L27 7V15.5C27 22.3 22.2 27.3 16 29C9.8 27.3 5 22.3 5 15.5V7L16 3Z" fill="#16211C" stroke="#22C55E" stroke-width="1.8"/>
+  <path d="M11.5 16L14.5 19L20.5 13" fill="none" stroke="#22C55E" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
