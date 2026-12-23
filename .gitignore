@@ -9,9 +9,10 @@ TestResults/
 *.trx
 *.coverage
 
-# Runtime local vault data
+# Runtime local vault data and release artifacts
 data/
 vault/
+releases/
 *.db
 *.db-wal
 *.db-shm
