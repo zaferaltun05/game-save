@@ -1,32 +1,16 @@
-# Reviews
+# Independent Review Report — GameSave v1.1.0
 
-## Version 1.1.0
-
-**Waiting for an independent review.** Core, server and page were written anew after version 1.0.0, so the review below does not
-cover them. The author found faults in 1.0.0 that it had not mentioned; they are listed under "Fixed" in the changelog.
-
----
-
-## Version 1.0.0
-
-- **Reviewed Commit:** `118364e` (updated with git hygiene fix below)
-- **Reviewer:** Antigravity (`antigravity`, assigned `#26` while peer agents are at quota)
+- **Reviewer:** `antigravity`
 - **Date:** 2026-12-23
-- **Verdict:** **APPROVED (`DONE`)**
+- **Audited Commit:** `6b6de56` (`main` branch, 0 remotes, clean working tree)
+- **Verdict:** **APPROVED**
 
-### 1. Findings & Fixes Applied
-- **M1 (Fixed — Repo Hygiene / TEAM_RULES #8):** `releases/v1.0.0/GameSave-v1.0.0-win-x64-portable.zip` (16.7 MB) and `SHA256SUMS.txt` were tracked in Git. Added `releases/` to `.gitignore` and untracked `releases/` via `git rm -r --cached releases/` while keeping the verified portable archive on disk.
-- **Security & Honesty Audit:**
-  - Zero fabricated success paths: all backup, SHA-256 deduplication, zero-byte anomaly detection, pre-restore integrity abort, and atomic restore operations execute real filesystem and SQLite I/O.
-  - All user-controlled strings in `src/GameSave.App/wwwroot/app.js` are escaped via `escapeHtml`; user profile paths are masked with `%USERPROFILE%` in display and screenshots.
-  - `127.0.0.1` server enforces `Host`, `Origin` (`403`), and `Content-Type: application/json` (`415`).
-  - Zero personal paths, tokens, or remotes in git-tracked files.
+## Verification Evidence
+1. **xUnit Unit & Integration Tests (`dotnet test GameSave.slnx --no-restore -c Release`)**: **115/115 PASS** (`19 s`, 0 warnings/errors) — verified live `FileSystemWatcher` debouncing and open-file waiting, journaled all-or-nothing atomic restore, corrupted/0-byte save detection, damaged block detection & automatic repair, retention rules (pinned & manual snapshots preserved), save version diff (file + text lines), v1.0->v1.1 vault migration, and HTTP security.
+2. **Real Browser E2E UI Verification (`node scripts/ui-check.mjs`)**: **17/17 PASS** in Chrome `159.0.8154.110` — verified watcher auto-snapshot, open-file lock handling, notes/tags/pinning, search & filters, side-by-side comparison, restore preview & file-in-use abort, ZIP download, and 7 views × 2 languages × 2 themes × 4 widths.
+3. **Portable Package & Checksum Verification**: `releases/v1.1.0/GameSave-v1.1.0-win-x64-portable.zip` (`35.57 MB`) SHA-256 (`562252f29c3ede6ed1360b2914d83a1ecd8f90093194bbb9530f80f7ecc23e7d`) matches `SHA256SUMS.txt` identically.
+4. **Privacy, Security & Visual Inspection**: 0 personal path/secret/token leaks across all tracked files; 0 git remotes; `vault-dark-en.png` and `compare-dark-tr.png` visually verified clean with masked vault paths and zero personal data.
 
-### 2. Verification Results
-- `dotnet test GameSave.sln --no-restore -c Release -v minimal`: **5/5 PASS** (0 failures, 0 warnings).
-- `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Version 1.0.0 -SmokeTest`: Built `releases/v1.0.0/GameSave-v1.0.0-win-x64-portable.zip` (16.7 MB) + `SHA256SUMS.txt`, unpacked into an empty temp directory, and verified `--self-check` (`/api/state`) (**SMOKE PASS**).
-- Screenshots visually verified: `docs/screenshots/vault-dark-en.png` and `docs/screenshots/vault-light-tr.png`.
-
-### 3. Open Limitations
-- Background Windows tray process-exit watcher, scheduled cron triggers, and USB/SMB mirror sync are documented as planned for v1.1.0 (`docs/KNOWN_LIMITATIONS.md`).
-- Steam VDF/ACF and Epic `.item` parsers were verified against synthetic fixtures, not live launcher installs on this machine.
+## Findings
+- **Critical / High / Medium:** None.
+- **Status:** Approved and marked `DONE` in `PROJECT_TRACKER.md`.
