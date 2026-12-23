@@ -57,6 +57,10 @@ powershell -File scripts/package.ps1 -SmokeTest
 
 C# on .NET 10, SQLite, and a page without a framework. The only package in the program is Microsoft.Data.Sqlite.
 
+## How it was made
+
+GameSave was developed with AI coding agents (Claude Code and Antigravity) under human direction. The review notes are in [docs/REVIEW.md](docs/REVIEW.md).
+
 ## Licence
 
 [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

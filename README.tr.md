@@ -57,6 +57,10 @@ powershell -File scripts/package.ps1 -SmokeTest
 
 .NET 10 üzerinde C#, SQLite ve çatı kullanmayan bir sayfa. Programdaki tek paket Microsoft.Data.Sqlite'tır.
 
+## Nasıl geliştirildi?
+
+GameSave, insan yönlendirmesiyle yapay zekâ kodlama ajanları (Claude Code ve Antigravity) kullanılarak geliştirildi. İnceleme notları: [docs/REVIEW.md](docs/REVIEW.md).
+
 ## Lisans
 
 [MIT](LICENSE) · [Üçüncü taraf bildirimleri](THIRD_PARTY_NOTICES.md)
