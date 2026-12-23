@@ -158,5 +158,6 @@
   "error.foreign": "Another website may not use GameSave.",
   "error.badRequest": "The request is not valid.",
   "error.unexpected": "Something went wrong. Your backups are still there.",
+  "error.noKey": "GameSave was started again, or this page was opened without its link. Use the link in the GameSave window, or start GameSave.exe once more.",
   "error.offline": "GameSave does not answer. While it is closed, nothing is watched."
 }

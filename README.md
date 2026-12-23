@@ -35,8 +35,8 @@ ever, shows what is different between two saves and puts an old one back complet
 ## Start
 
 **Package (Windows, 64 bit):** download the ZIP from the [releases page](https://github.com/zaferaltun05/game-save/releases),
-compare it with `SHA256SUMS.txt`, unpack it and start `GameSave.exe`. It is not code-signed, so SmartScreen may show a warning. Nothing has to be installed. The page opens at
-`http://127.0.0.1:43210`; keep the black window open, because GameSave watches only while it runs. Backups lie in the folder
+compare it with `SHA256SUMS.txt`, unpack it and start `GameSave.exe`. It is not code-signed, so SmartScreen may show a warning. Nothing has to be installed. The page opens in
+your browser, only with the link that GameSave shows in its window; keep the black window open, because GameSave watches only while it runs. Backups lie in the folder
 `vault` next to the program.
 
 **Source:** with the .NET 10 SDK
@@ -50,7 +50,7 @@ dotnet run --project src/GameSave.App -c Release
 ## Development
 
 ```powershell
-dotnet test -c Release                      # 115 tests
+dotnet test -c Release                      # 117 tests
 npm ci                                      # only for the interface check
 dotnet build -c Release; npm run test:ui    # 17 checks in a real Chrome; BROWSER_CHANNEL=msedge for Edge
 powershell -File scripts/package.ps1 -SmokeTest

@@ -1,4 +1,4 @@
-import { $, api, attempt, check, confirm, dateTime, day, dialog, el, field, language, loadLanguage, problemText, size, t, time, toast, warningText } from '/ui.js';
+import { $, api, attempt, check, confirm, dateTime, day, dialog, el, field, language, loadLanguage, problemText, size, t, takeKey, time, toast, warningText, zipLink } from '/ui.js';
 import { openCompare, openRestore } from '/compare.js';
 
 // ---- state --------------------------------------------------------------------------------------------------
@@ -120,7 +120,7 @@ function drawSnapshot(s, all, isCurrent) {
       button('changes', () => openCompare(all, before?.id ?? s.id, before ? s.id : 'now')),
       button('edit', () => openEdit(s)),
       button('pin', () => change(s, { pinned: !s.pinned }), { label: t(s.pinned ? 'snap.unpin' : 'snap.pin'), 'aria-pressed': String(s.pinned) }),
-      el('a', { className: 'btn small', href: `/api/snapshots/${s.id}/zip`, download: '', 'data-key': `zip-${s.id}` }, t('snap.zip')),
+      el('a', { className: 'btn small', href: zipLink(s.id), download: '', 'data-key': `zip-${s.id}` }, t('snap.zip')),
       button('delete', () => confirm(t('confirm.delete'), t('confirm.deleteText'), t('snap.delete'), async () => {
         await api('DELETE', `snapshots/${s.id}`);
         await finish('done.deleted');
@@ -260,14 +260,23 @@ async function refresh() {
     state = next;
     draw();
   } catch (e) {
-    $('offline').hidden = e.key !== 'offline';
-    if (e.key !== 'offline') throw e;
+    const known = ['offline', 'noKey'].includes(e.key);
+    $('offline').hidden = !known;
+    if (!known) throw e;
+    $('offline').dataset.t = `error.${e.key}`; // stays right when the language changes
+    $('offline').textContent = t(`error.${e.key}`);
   }
 }
 async function follow() {
   await refresh().catch((e) => console.error(e));
   setTimeout(follow, document.hidden ? 5000 : 1000);
 }
+// The link of a new start was opened in this tab: the addresses of the downloads need the new key too.
+addEventListener('hashchange', () => {
+  takeKey();
+  state = undefined;
+  refresh().catch(() => {});
+});
 document.addEventListener('visibilitychange', () => document.hidden || refresh().catch(() => {}));
 
 const preferred = navigator.language.startsWith('tr') ? 'tr' : 'en';

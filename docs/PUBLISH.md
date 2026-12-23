@@ -1,6 +1,6 @@
 # Publishing
 
-Published at <https://github.com/zaferaltun05/game-save>. First release: [v1.1.0](https://github.com/zaferaltun05/game-save/releases/tag/v1.1.0).
+Published at <https://github.com/zaferaltun05/game-save>. First release: [v1.1.0](https://github.com/zaferaltun05/game-save/releases/tag/v1.1.0). Current: [v1.1.1](https://github.com/zaferaltun05/game-save/releases/tag/v1.1.1).
 
 - **Name:** `game-save`
 - **Description (EN):** Backs up game saves by itself once the game has finished writing; milestones, differences and restores that survive a power loss.

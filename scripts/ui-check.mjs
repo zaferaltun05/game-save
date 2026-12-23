@@ -26,8 +26,8 @@ const start = (port) => new Promise((resolve, reject) => {
   const child = spawn(exe, ['--port', String(port), '--vault', vault, '--no-browser']);
   child.stderr.pipe(process.stderr);
   child.stdout.on('data', (chunk) => {
-    const match = /(http:\/\/127\.0\.0\.1:(\d+))/.exec(String(chunk));
-    if (match) resolve({ child, url: match[1], port: Number(match[2]) });
+    const match = /(http:\/\/127\.0\.0\.1:(\d+))\/#key=([0-9a-f]+)/.exec(String(chunk));
+    if (match) resolve({ child, url: match[1], port: Number(match[2]), page: match[0], headers: { 'X-GameSave-Key': match[3] } });
   });
   child.once('exit', () => reject(new Error('The program stopped.')));
 });
@@ -118,11 +118,17 @@ try {
     await page.waitForFunction((m) => document.querySelectorAll('.snap').length === m, n);
   };
   const quiet = () => page.locator('#watch.watching').waitFor();
-  const snapshots = async () => (await (await page.request.get(`${server.url}/api/state`)).json()).snapshots;
+  const snapshots = async () => (await (await page.request.get(`${server.url}/api/state`, { headers: server.headers })).json()).snapshots;
 
   await step('the empty page explains the start', async () => {
     await page.goto(server.url);
+    await page.getByText('opened without its link').waitFor();
+    await page.goto(server.page); // the same tab: only the part behind # changes
     await page.getByText('No game yet').waitFor();
+    assert.equal(page.url(), `${server.url}/`, 'the key does not stay in the address');
+    await page.reload();
+    await page.getByText('No game yet').waitFor();
+    assert.equal(await page.locator('#offline').isVisible(), false);
     assert.equal(await page.locator('#side').isVisible(), false);
   });
 
@@ -308,7 +314,7 @@ try {
   await step('a second tab follows, and a stopped program is told', async () => {
     const other = await context.newPage();
     watch(other);
-    await other.goto(server.url);
+    await other.goto(server.page);
     await other.locator('.snap').first().waitFor();
     await page.locator('.snap').last().getByRole('button', { name: 'Note' }).click();
     await box.getByLabel('Note').fill('seen in both');
@@ -321,10 +327,12 @@ try {
     await page.locator('#offline').waitFor();
     write('slot1.sav', 'hero=Işıl\nlevel=15\nzone=Castle\n'); // the player goes on while nobody watches
     server = await start(server.port);
+    await page.getByText('GameSave was started again').waitFor(); // a new start has a new key
+    await page.goto(server.page);
     await page.locator('#offline').waitFor({ state: 'hidden' });
     expectErrors = false;
     await page.locator('.snap', { hasText: 'Folder now' }).waitFor();
-    await page.waitForFunction(async () => (await (await fetch('/api/state')).json()).snapshots.length === 4);
+    await page.waitForFunction(async (headers) => (await (await fetch('/api/state', { headers })).json()).snapshots.length === 4, server.headers);
     await quiet();
   });
 

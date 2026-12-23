@@ -21,6 +21,7 @@ public sealed class ServerTests : Place
         _sentry = new Sentry(Vault);
         _server = new LocalWebServer(Vault, _sentry, Web);
         _http = new HttpClient { BaseAddress = new Uri(_server.BaseUrl) };
+        _http.DefaultRequestHeaders.Add("X-GameSave-Key", _server.Key);
     }
 
     private async Task<(int Status, JsonElement Body)> Call(string method, string path, object? body = null, params (string, string)[] headers)
@@ -66,6 +67,30 @@ public sealed class ServerTests : Place
         Assert.Equal(200, (await Call("DELETE", $"/api/games/{id}")).Status);
         var (_, state) = await Call("GET", "/api/state");
         Assert.Equal(0, state.GetProperty("snapshots").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Nothing_works_without_the_key_of_this_start()
+    {
+        using var stranger = new HttpClient { BaseAddress = new Uri(_server.BaseUrl) };
+        var wrong = new string('0', _server.Key.Length);
+        foreach (var path in new[] { "/api/state", "/api/nothing", $"/api/state?key={_server.Key}", "/api/snapshots/x/zip", $"/api/snapshots/x/zip?key={wrong}" })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await stranger.GetAsync(path)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await stranger.PostAsync("/api/sample", JsonContent.Create(new { }))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await stranger.DeleteAsync("/api/games/x")).StatusCode);
+        Assert.Empty(Vault.Games());
+        Assert.NotEqual(HttpStatusCode.Unauthorized, (await stranger.GetAsync($"/api/snapshots/x/zip?key={_server.Key}")).StatusCode);
+        Assert.DoesNotContain(_server.Key, await stranger.GetStringAsync("/") + await stranger.GetStringAsync("/app.js"));
+        using var second = new LocalWebServer(Vault, _sentry, Web);
+        Assert.NotEqual(_server.Key, second.Key);
+    }
+
+    [Fact]
+    public async Task A_second_start_learns_the_link()
+    {
+        using var page = new RunningPage(Vault.Root, _server.PageUrl);
+        for (var i = 0; i < 3; i += 1) Assert.Equal(_server.PageUrl, await RunningPage.AskAsync(Vault.Root.ToLowerInvariant() + Path.DirectorySeparatorChar));
+        Assert.Null(await RunningPage.AskAsync(Vault.Root + "-other", TimeSpan.FromMilliseconds(300)));
     }
 
     [Fact]
@@ -121,7 +146,7 @@ public sealed class ServerTests : Place
     public async Task A_body_without_a_length_is_limited_too()
     {
         var chunk = new string(' ', 0x8000);
-        var answer = await Raw($"POST /api/games HTTP/1.1\nHost: 127.0.0.1:{_server.Port}\nContent-Type: application/json\nTransfer-Encoding: chunked\nConnection: close\n\n" + string.Concat(Enumerable.Repeat($"8000\n{chunk}\n", 3)) + "0\n\n");
+        var answer = await Raw($"POST /api/games HTTP/1.1\nHost: 127.0.0.1:{_server.Port}\nX-GameSave-Key: {_server.Key}\nContent-Type: application/json\nTransfer-Encoding: chunked\nConnection: close\n\n" + string.Concat(Enumerable.Repeat($"8000\n{chunk}\n", 3)) + "0\n\n");
         Assert.StartsWith("HTTP/1.1 413", answer);
     }
 

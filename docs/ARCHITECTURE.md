@@ -59,4 +59,4 @@ A newer version is refused without a change. `.lock` keeps a second program out.
 `GET /api/state[?since=]`, `GET /api/compare?from=&to=`, `GET /api/compare/file?from=&to=&path=`, `GET /api/snapshots/{id}/zip`,
 `GET /api/games/{id}/retention?keepLast=&keepDays=`, `POST /api/games[/{id}]`, `POST /api/games/{id}/backup`,
 `POST /api/snapshots/{id}[/restore]`, `POST /api/audit|discover|sample`, `DELETE /api/games/{id}`, `DELETE /api/snapshots/{id}`.
-`to` may be `now`. Errors look like `{"error": "busy", "values": {"file": "slot1.sav"}}`.
+Every request needs the key of this start in `X-GameSave-Key`; only the ZIP takes it as `?key=`. `to` may be `now`. Errors look like `{"error": "busy", "values": {"file": "slot1.sav"}}`.

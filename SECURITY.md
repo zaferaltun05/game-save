@@ -14,10 +14,14 @@ Please report problems privately with "Report a vulnerability" on the Security t
 - **Contents** are checked against their SHA-256 before a restore, a comparison and an export.
 - **Two programs** cannot use a vault at the same time.
 
+- **Other accounts of the computer:** every start makes a new random key. It is behind `#` in the link of the page and comes back
+  in a header; without it every request to the API gets 401. A second start learns the link through a named pipe that only
+  the same Windows user can open. Only the ZIP download has the key in its address, because a link cannot send a header.
+
 GameSave sends nothing to the internet.
 
 ## What is not protected
 
-- There is no sign-in. Other programs and other accounts on this computer can use the page while GameSave runs, also to
-  restore and delete. Programs of the same user can read the vault. Backups are compressed, not encrypted.
+- Programs of the same user can read the vault and find the key. Other accounts can read the vault if Windows lets them read its
+  folder. Backups are compressed, not encrypted.
 - SHA-256 finds damage, not a person who changes contents and catalogue together.

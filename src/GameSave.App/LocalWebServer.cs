@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -25,8 +26,14 @@ public sealed class LocalWebServer : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private long _revision;
 
+    /// <summary>Without this key, other accounts and programs on the computer could restore and delete through the server.</summary>
+    public string Key { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+
     public int Port { get; }
     public string BaseUrl => $"http://127.0.0.1:{Port}";
+    /// <summary>The page with its key. The part after "#" is never sent to a server; the page reads it and sends it back in a header.
+    /// A cookie would not do: browsers send cookies to every port of 127.0.0.1, also to servers of other people.</summary>
+    public string PageUrl => $"{BaseUrl}/#key={Key}";
 
     public LocalWebServer(Vault vault, Sentry sentry, string webRoot, int port = 0)
     {
@@ -151,6 +158,13 @@ public sealed class LocalWebServer : IDisposable
             response.Close();
             return;
         }
+        // A download is a plain link, which cannot carry a header.
+        var download = request.HttpMethod == "GET" && path.EndsWith("/zip", StringComparison.Ordinal);
+        if (!IsKey(request.Headers["X-GameSave-Key"]) && !(download && IsKey(request.QueryString["key"])))
+        {
+            await SendAsync(response, 401, new { error = "noKey" });
+            return;
+        }
         switch (request.HttpMethod)
         {
             case "GET":
@@ -167,6 +181,8 @@ public sealed class LocalWebServer : IDisposable
                 break;
         }
     }
+
+    private bool IsKey(string? value) => value is not null && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(value), Encoding.UTF8.GetBytes(Key));
 
     private static Task RefuseMethodAsync(HttpListenerResponse response, string allowed)
     {

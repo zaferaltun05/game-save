@@ -158,5 +158,6 @@
   "error.foreign": "Başka bir site GameSave'i kullanamaz.",
   "error.badRequest": "İstek geçerli değil.",
   "error.unexpected": "Bir şeyler ters gitti. Yedeklerin duruyor.",
+  "error.noKey": "GameSave yeniden başlatıldı ya da sayfa bağlantısı olmadan açıldı. GameSave penceresindeki bağlantıyı kullan veya GameSave.exe dosyasını bir kez daha başlat.",
   "error.offline": "GameSave yanıt vermiyor. Kapalıyken hiçbir şey izlenmez."
 }

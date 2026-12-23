@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.1.1] - 2026-12-23
+
+### Security
+- The page opens only with the link that GameSave shows. Before, every program and every account of the computer could read,
+  restore and delete backups through the page while GameSave was running.
+
+### Changed
+- A second start opens the page of the running GameSave also when it uses another port.
+
 ## [1.1.0] - 2026-12-23
 
 ### Added

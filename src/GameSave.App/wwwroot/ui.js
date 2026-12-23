@@ -66,10 +66,25 @@ export class ApiError extends Error {
     this.key = key;
   }
 }
+// The program puts its key behind "#", which is never sent to a server. It stays in this tab, so that reloading works.
+let key = '';
+export function takeKey() {
+  const found = /^#key=([0-9a-f]+)$/.exec(location.hash)?.[1];
+  try {
+    if (found) sessionStorage.setItem('key', found);
+    key = found ?? sessionStorage.getItem('key') ?? key;
+  } catch {
+    key = found ?? key; // storage is switched off
+  }
+  if (found) history.replaceState(null, '', location.pathname);
+}
+takeKey();
+export const zipLink = (id) => `/api/snapshots/${encodeURIComponent(id)}/zip?key=${key}`;
+
 export async function api(method, path, body) {
   let response;
   try {
-    response = await fetch(`/api/${path}`, method === 'GET' ? {} : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+    response = await fetch(`/api/${path}`, method === 'GET' ? { headers: { 'X-GameSave-Key': key } } : { method, headers: { 'Content-Type': 'application/json', 'X-GameSave-Key': key }, body: JSON.stringify(body ?? {}) });
   } catch {
     throw new ApiError('offline');
   }

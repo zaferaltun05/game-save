@@ -43,8 +43,7 @@ public static class Program
         }
         catch (Problem e) when (e.Key == "vaultInUse")
         {
-            var url = $"http://127.0.0.1:{port}";
-            if (!await IsGameSaveAsync(url)) return Fail("Another GameSave is using this vault, but not at this port.");
+            if (await RunningPage.AskAsync(folder) is not { } url) return Fail("Another GameSave is using this vault, but it does not answer. It may belong to another account of this computer.");
             Console.WriteLine($"GameSave is already running at {url}");
             if (browser) Open(url);
             return 0;
@@ -81,8 +80,10 @@ public static class Program
             {
                 if (check) return await CheckAsync(vault, server);
                 sentry.Sync();
-                Console.WriteLine($"GameSave is running at {server.BaseUrl} and watches the save folders. Press Ctrl+C to stop.");
-                if (browser) Open(server.BaseUrl);
+                using var page = new RunningPage(folder, server.PageUrl);
+                Console.WriteLine("GameSave is running and watches the save folders. Press Ctrl+C to stop.");
+                Console.WriteLine($"The page opens only with this link: {server.PageUrl}");
+                if (browser) Open(server.PageUrl);
                 var end = new TaskCompletionSource();
                 Console.CancelKeyPress += (_, e) =>
                 {
@@ -113,20 +114,6 @@ public static class Program
         }
     }
 
-    private static async Task<bool> IsGameSaveAsync(string url)
-    {
-        try
-        {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
-            using var state = JsonDocument.Parse(await http.GetStringAsync($"{url}/api/state"));
-            return state.RootElement.GetProperty("app").GetString() == "GameSave";
-        }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>Proves that a package works: backup, damage, restore and the page.</summary>
     private static async Task<int> CheckAsync(Vault vault, LocalWebServer server)
     {
@@ -137,7 +124,11 @@ public static class Program
         var same = vault.Compare(good.Id, null);
         using var http = new HttpClient();
         var page = await http.GetStringAsync(server.BaseUrl);
-        var ok = result.Written == 1 && same is { Added: 0, Removed: 0, Changed: 0, Moved: 0 } && page.Contains("GameSave") && await IsGameSaveAsync(server.BaseUrl);
+        using var refused = await http.GetAsync($"{server.BaseUrl}/api/state");
+        http.DefaultRequestHeaders.Add("X-GameSave-Key", server.Key);
+        using var state = JsonDocument.Parse(await http.GetStringAsync($"{server.BaseUrl}/api/state"));
+        var ok = result.Written == 1 && same is { Added: 0, Removed: 0, Changed: 0, Moved: 0 } && page.Contains("GameSave")
+            && refused.StatusCode == HttpStatusCode.Unauthorized && state.RootElement.GetProperty("app").GetString() == "GameSave";
         Console.WriteLine(ok ? $"GAMESAVE_SELF_CHECK_OK {LocalWebServer.Version}" : "The self-check failed.");
         return ok ? 0 : 1;
     }
