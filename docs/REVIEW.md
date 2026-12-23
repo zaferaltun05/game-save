@@ -3,6 +3,7 @@
 - **Reviewer:** `antigravity`
 - **Date:** 2026-12-23
 - **Audited Commit:** `6b6de56` (`main` branch, 0 remotes, clean working tree)
+- **Note:** before publication an old 1.0.0 package was left out of the Git history because it contained a local build path. All commits stayed, but their ids changed; `6b6de56` is now `a480610`.
 - **Verdict:** **APPROVED**
 
 ## Verification Evidence
