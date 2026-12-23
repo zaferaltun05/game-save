@@ -1,125 +1,37 @@
 <!doctype html>
 <html lang="en" data-theme="dark">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>GameSave — Cartridge Vault</title>
-  <link rel="icon" type="image/svg+xml" href="/logo.svg" />
-  <link rel="stylesheet" href="/styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GameSave</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="topbar">
+  <header class="top">
+    <img src="/logo.svg" alt="" width="38" height="38">
     <div class="brand">
-      <img src="/logo.svg" alt="GameSave Logo" class="brand-logo" />
-      <div>
-        <h1 data-i18n="appTitle">GameSave</h1>
-        <p class="subtitle" data-i18n="appSubtitle">Cartridge Vault · Versioned Local Save Preservation</p>
-      </div>
+      <h1>GameSave</h1>
+      <p data-t="app.tagline"></p>
     </div>
-    <div class="topbar-actions">
-      <button id="btnScan" class="btn btn-secondary" data-i18n="btnScanLaunchers">Scan Local Launchers</button>
-      <button id="btnAudit" class="btn btn-secondary" data-i18n="btnIntegrityAudit">Run SHA-256 Audit</button>
-      <button id="btnAddGame" class="btn btn-primary" data-i18n="btnAddGame">+ Add Game</button>
-      <div class="pill-group" role="group" aria-label="Language and theme">
-        <button id="btnLang" class="btn-pill">EN</button>
-        <button id="btnTheme" class="btn-pill" data-i18n="themeDark">Dark</button>
-      </div>
+    <div class="actions">
+      <button id="scan" class="btn" data-t="top.scan"></button>
+      <button id="audit" class="btn" data-t="top.audit"></button>
+      <button id="add" class="btn main" data-t="top.add"></button>
+      <button id="language" class="btn" data-t="top.language"></button>
+      <button id="theme" class="btn"></button>
     </div>
   </header>
-
-  <section class="stats-bar" aria-label="Vault Metrics">
-    <div class="stat-card">
-      <span class="stat-label" data-i18n="statGames">Protected Games</span>
-      <strong id="statGames" class="stat-value">0</strong>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label" data-i18n="statSnapshots">Snapshots</span>
-      <strong id="statSnapshots" class="stat-value">0</strong>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label" data-i18n="statAnomalies">Anomaly Warnings</span>
-      <strong id="statAnomalies" class="stat-value stat-amber">0</strong>
-    </div>
-    <div class="stat-card">
-      <span class="stat-label" data-i18n="statDedup">Vault Size (Dedup)</span>
-      <strong id="statDedup" class="stat-value stat-jade">0 B</strong>
-    </div>
-  </section>
-
-  <div id="auditBanner" class="audit-banner hidden"></div>
-  <div id="statusToast" class="toast hidden" role="status"></div>
-
-  <main class="layout">
-    <aside class="sidebar">
-      <div class="panel-head">
-        <h2 data-i18n="sidebarGames">Game Library</h2>
-        <button id="btnSeedSample" class="btn-link" data-i18n="btnSeedSample">Create Sample Vault</button>
-      </div>
-      <ul id="gameList" class="game-list"></ul>
-
-      <div class="panel-head templates-head">
-        <h2 data-i18n="templatesTitle">Offline Save Templates</h2>
-      </div>
-      <ul id="templateList" class="template-list"></ul>
-    </aside>
-
-    <section class="main-pane">
-      <div id="gameHeader" class="game-header hidden"></div>
-      <div id="timelineSection">
-        <div class="panel-head">
-          <h2 data-i18n="timelineTitle">Snapshot Timeline</h2>
-        </div>
-        <div id="snapshotList" class="snapshot-list"></div>
-      </div>
-      <div id="discoverPanel" class="discover-panel hidden">
-        <div class="panel-head">
-          <h2 data-i18n="discoverTitle">Local Launcher Discovery</h2>
-          <button id="btnCloseDiscover" class="btn-link">✕</button>
-        </div>
-        <div id="discoverResults"></div>
-      </div>
-    </section>
+  <p id="offline" class="banner bad" role="alert" data-t="error.offline" hidden></p>
+  <main id="main">
+    <nav class="side" id="side">
+      <h2 data-t="games.title"></h2>
+      <ul id="games"></ul>
+      <div id="stats" class="quiet"></div>
+    </nav>
+    <section id="game"></section>
   </main>
-
-  <!-- Add Game Modal -->
-  <dialog id="addGameModal" class="modal">
-    <form id="addGameForm" class="modal-card">
-      <h3 data-i18n="modalAddTitle">Add Game Profile</h3>
-      <label><span data-i18n="fieldTitle">Game Title</span><input name="title" required placeholder="Elden Ring" /></label>
-      <div class="grid-2">
-        <label>
-          <span data-i18n="fieldLauncher">Launcher</span>
-          <select name="launcherType">
-            <option value="Steam">Steam</option>
-            <option value="GOG">GOG</option>
-            <option value="Epic">Epic</option>
-            <option value="Standalone">Standalone</option>
-          </select>
-        </label>
-        <label><span data-i18n="fieldExe">Executable Name</span><input name="exeName" placeholder="game.exe" /></label>
-      </div>
-      <label><span data-i18n="fieldSavePath">Save Directory Path</span><input name="savePath" required placeholder="C:\Users\...\Saved Games\..." /></label>
-      <label><span data-i18n="fieldMaxVersions">Max Unpinned Versions</span><input name="maxVersions" type="number" min="1" max="200" value="20" /></label>
-      <div class="modal-actions">
-        <button type="button" id="btnCancelAdd" class="btn btn-secondary" data-i18n="btnCancel">Cancel</button>
-        <button type="submit" class="btn btn-primary" data-i18n="btnSave">Save Profile</button>
-      </div>
-    </form>
-  </dialog>
-
-  <!-- Restore Preview Modal -->
-  <dialog id="restoreModal" class="modal">
-    <div class="modal-card modal-wide">
-      <h3 data-i18n="modalRestoreTitle">Restore Preview & Safety Check</h3>
-      <p class="safety-note" data-i18n="restoreSafetyNote">A Pre-Restore safety snapshot of the current live folder will be created automatically before any file is overwritten.</p>
-      <div id="restoreDiffBody" class="diff-table-wrap"></div>
-      <div class="modal-actions">
-        <button type="button" id="btnCancelRestore" class="btn btn-secondary" data-i18n="btnCancel">Cancel</button>
-        <button type="button" id="btnConfirmRestore" class="btn btn-primary" data-i18n="btnConfirmRestore">Confirm Safe Restore</button>
-      </div>
-    </div>
-  </dialog>
-
-  <script src="/app.js"></script>
+  <div id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

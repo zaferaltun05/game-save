@@ -22,3 +22,4 @@ releases/
 Thumbs.db
 *.tmp
 *.log
+node_modules/

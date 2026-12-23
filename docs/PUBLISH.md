@@ -1,10 +1,16 @@
-# Publish & Release Checklist
+# Publishing
 
-- **Proposed GitHub Repository Name:** `game-save`
-- **License:** MIT (`LICENSE`)
-- **CI:** `.github/workflows/ci.yml` (`dotnet build` + `dotnet test` on `windows-latest`)
-- **Verification Before Publishing:**
-  1. `dotnet test GameSave.sln -c Release` passes all unit & integration tests.
-  2. `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Version 1.0.0 -SmokeTest` produces `releases/v1.0.0/GameSave-v1.0.0-win-x64-portable.zip` and `SHA256SUMS.txt` and passes the empty-directory self-check.
-  3. Screenshots in `docs/screenshots/` are up to date (EN Dark + TR Light).
-  4. No personal save paths, usernames, tokens, or `.db` runtime files are tracked in Git.
+Nothing has been published. This page prepares it for the owner of the repository.
+
+- **Name:** `game-save`
+- **Description (EN):** Backs up game saves by itself once the game has finished writing; milestones, differences and restores that survive a power loss.
+- **Description (TR):** Oyun yazmayı bitirince kayıtları kendiliğinden yedekler; dönüm noktaları, sürüm farkı ve kesintiye dayanıklı geri yükleme.
+- **Topics:** `game-saves` `backup` `dotnet` `csharp` `sqlite` `filesystemwatcher` `deduplication` `windows` `local-first`
+
+## Before the first release
+
+1. An independent review of version 1.1.0 in `docs/REVIEW.md`.
+2. `dotnet test -c Release`, `npm ci`, `npm run test:ui`, `scripts/package.ps1 -SmokeTest`.
+3. After the push: wait for the CI, which will be its first run.
+4. Turn on private vulnerability reporting; `SECURITY.md` refers to it.
+5. Attach the ZIP and `SHA256SUMS.txt` from `releases/v1.1.0/`. The program is not signed, so Windows will warn at the first start.

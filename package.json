@@ -1,0 +1,8 @@
+{
+  "name": "gamesave-ui-check",
+  "private": true,
+  "description": "Only for the interface check in a real browser. GameSave itself does not need Node.js.",
+  "type": "module",
+  "scripts": { "test:ui": "node scripts/ui-check.mjs" },
+  "devDependencies": { "playwright-core": "^1.50.0" }
+}

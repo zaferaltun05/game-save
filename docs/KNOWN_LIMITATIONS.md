@@ -1,6 +1,21 @@
-# GameSave — Known Limitations
+# Known limitations
 
-- **No Automatic Background Tray Watcher / Process Exit Hook Yet:** v1.0.0 focuses on reliable manual backups, pre-restore safety backups, anomaly detection, offline launcher discovery, and SHA-256 verification via the local web console. Background Windows tray process-exit polling and scheduled cron triggers are planned for v1.1.0.
-- **No External USB / SMB Mirror Sync Yet:** v1.0.0 stores snapshots in a single local vault directory; secondary mirror sync is planned for a future release.
-- **Live Launcher Testing:** Offline Steam VDF/ACF and Epic `.item` parsers were verified against synthetic manifest fixtures in automated unit tests, not against live Steam/Epic game installs on this machine.
-- **Portable Package Runtime:** `GameSave-v1.0.0-win-x64-portable.zip` is framework-dependent on .NET 10 Runtime (keeping package size small and fast to verify).
+**By design**
+
+- GameSave watches only while it runs. It does not start with Windows and has no icon next to the clock.
+- If a game keeps its save open for writing all the time, the backup follows only when it ends.
+- A save is consistent if its files do not change during the quiet period and the reading. If a game pauses longer than that
+  between two files that belong together, both states are saved, the first one incomplete. A longer quiet period helps.
+- The backup is on the same disk as long as you do not choose another one with `--vault`. It is not encrypted.
+- At most 20,000 files and 5 GB per game. Network folders are refused. Links inside the folder are not followed and not saved.
+- Attributes and rights of files are not saved, only name, content and time.
+- Saves in the registry or in the cloud of a shop are not reached.
+- Of the eight known save folders none was checked with the real game.
+
+**Not tested**
+
+- Real games, and real installations of Steam and Epic: the watcher was tested with programs that write, hold and rename files,
+  the search with invented files.
+- A real power loss. It is simulated with the state of the folder before each step.
+- Windows 10, Windows on ARM, other systems than Windows, Firefox and Safari, screen readers.
+- The CI workflow has not run yet, because the project was never pushed.

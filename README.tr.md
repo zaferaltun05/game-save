@@ -1,33 +1,62 @@
-# GameSave — Kartuş Kasası
+<p align="center"><img src="assets/logo.svg" alt="GameSave logosu" width="96" height="96"></p>
 
-> **C# / .NET 10**, **SQLite** ve **SHA-256 içerik adreslemeli kasa** ile geliştirilmiş yerel, sürümlü ve bozulmaya karşı korumalı oyun kayıt yedekleme aracı.
+# GameSave
 
-English documentation: [README.md](README.md)
+Oyun kayıtlarını kendi bilgisayarında, kendiliğinden yedekler. Oyunun yazmayı bitirmesini bekler, dönüm noktalarını sonsuza
+kadar saklar, iki kayıt arasındaki farkı gösterir ve eski bir kaydı ya tamamen geri yükler ya da hiç dokunmaz.
 
-![GameSave Koyu Arayüz (EN)](docs/screenshots/vault-dark-en.png)
+[English](README.md) · [Kullanım kılavuzu (İngilizce)](docs/USER_GUIDE.md) · [Mimari](docs/ARCHITECTURE.md) · [Sınırlar](docs/KNOWN_LIMITATIONS.md) · [Güvenlik](SECURITY.md) · [Değişiklikler](CHANGELOG.md)
 
-## Neden GameSave?
-Bulut eşitleme sistemleri oyun çöktüğünde bozulmuş veya 0 bayta düşmüş kayıt dosyalarını sağlıklı kayıtların üzerine yazabilir ve çoğu zaman çoklu sürüm geçmişi sunmaz. **GameSave** hiçbir harici başlatıcı API'si çağırmadan tamamen yerel çalışır:
-- **SHA-256 Tekilleştirme:** Dosyaları sıkıştırılmış SHA-256 blok deposunda (`vault/blobs/<ab>/<sha256>.gz`) saklar; değişmeyen dosyalar ek yer kaplamaz.
-- **Bozuk Kayıt Koruması:** Yeni anlık görüntüyü son sağlıklı kayıtla karşılaştırarak 0 bayt kesilmeleri, %80 üzeri boyut düşüşlerini ve %50 üzeri dosya kaybını `Bozulma Uyarısı` olarak işaretler; sağlıklı geçmişin silinmesini engeller.
-- **Ön-Yedekli Güvenli Geri Yükleme:** Canlı kayıt klasörüne dokunmadan önce gereken tüm blokların SHA-256 bütünlüğünü doğrular, dosya fark önizlemesi sunar, canlı klasörün otomatik `Pre-Restore` güvenlik yedeğini alır ve atomik olarak geri yükler.
-- **Çevrimdışı Başlatıcı Keşfi:** Steam (`libraryfolders.vdf`, `appmanifest_*.acf`) ve Epic Games (`Manifests/*.item`) yerel bildirimlerini salt okunur tarar.
-- **ZIP Dışa Aktarma ve Kasa Denetimi:** Herhangi bir sürümü `.zip` olarak dışa aktarabilir ve tüm kasayı tek tıkla SHA-256 denetiminden geçirebilirsiniz.
-- **İki Dil ve İki Tema:** İngilizce (varsayılan) ve Türkçe, Koyu ve Açık tema.
+![Bir oyunun kayıtları ve fark edilen bir çökme](docs/screenshots/vault-light-tr.png)
 
-![GameSave Açık Arayüz (TR)](docs/screenshots/vault-light-tr.png)
+## Neler yapar?
 
-## Hızlı Başlangıç
+- **Kayıt klasörünü izler.** Değişiklikten sonra kısa bir sessizlik bekler. Oyun bir dosyayı hâlâ yazmak için açık tutuyorsa
+  veya okuma sırasında bir şey değişirse deneme atılır ve yeniden yapılır. Yarım yazılmış bir durum asla saklanmaz.
+- **Oyunu rahatsız etmez.** Dosyalar, oyun onları aynı anda yazabilecek, adlandırabilecek ve silebilecek şekilde okunur.
+- **Önemli olanı saklar.** Sabitlenen ve elle alınan kayıtlar asla otomatik silinmez. Otomatik olanlardan son *n* tanesi ve
+  belirli bir süre günde bir tanesi kalır. Daha küçük bir sınırı kabul etmeden önce kaç kaydın silineceği gösterilir.
+- Dönüm noktaları için **not ve etiket**, arama ile birlikte.
+- İki kayıt veya bir kayıt ile klasörün şu anki hâli arasındaki **farkı gösterir:** eklenen, silinen, değişen ve adı değişen
+  dosyalar; metin dosyalarında değişen satırlar.
+- **Ya hep ya hiç geri yükler.** Önce ne olacağını görürsün. Tüm içerik denetlenir, henüz kaydedilmemiş durum kaydedilir;
+  ortada bir şey ters giderse, elektrik kesilse bile, eski durum geri gelir.
+- **Bozuk kayıtları tanır:** boşalan dosyalar, sıfır baytla dolu dosyalar, ani küçülme, eksik dosyalar. Bunlar işaretlenir ve
+  sağlam kayıtları asla dışarı itmez.
+- **Her içeriği bir kez saklar,** sıkıştırılmış ve SHA-256 değeriyle adlandırılmış olarak. Bozulan içerik bulunur; aynı dosya
+  hâlâ duruyorsa sonraki yedek onu onarır.
+- Steam ve Epic **oyunlarını** yerel dosyalarından **bulur**, sekiz oyunun kayıt klasörünü bilir.
+- Türkçe ve İngilizce, koyu ve açık tema.
+
+| İki kayıt arasındaki fark | Geri yüklemeden önce | İngilizce, koyu |
+|---|---|---|
+| ![Fark](docs/screenshots/compare-dark-tr.png) | ![Geri yükleme](docs/screenshots/restore-light-en.png) | ![İngilizce](docs/screenshots/vault-dark-en.png) |
+
+## Başlatma
+
+**Paket (Windows, 64 bit):** ZIP dosyasını aç ve `GameSave.exe` dosyasını çalıştır. Kurulum gerekmez. Sayfa
+`http://127.0.0.1:43210` adresinde açılır. Siyah pencereyi açık bırak: GameSave yalnızca çalışırken izler. Yedekler programın
+yanındaki `vault` klasöründedir.
+
+**Kaynak kod:** .NET 10 SDK ile
+
 ```powershell
-dotnet build GameSave.sln -c Release
-dotnet test GameSave.sln -c Release
-dotnet run --project src/GameSave.App/GameSave.App.csproj -- --port 43210
+dotnet run --project src/GameSave.App -c Release
 ```
 
-## Paketleme ve Duman Testi
+`--help` seçenekleri listeler; örneğin `--vault D:\Yedekler` veya `--port 0`.
+
+## Geliştirme
+
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Version 1.0.0 -SmokeTest
+dotnet test -c Release                      # 115 test
+npm ci                                      # yalnızca arayüz kontrolü için
+dotnet build -c Release; npm run test:ui    # gerçek Chrome'da 17 kontrol; Edge için BROWSER_CHANNEL=msedge
+powershell -File scripts/package.ps1 -SmokeTest
 ```
+
+.NET 10 üzerinde C#, SQLite ve çatı kullanmayan bir sayfa. Programdaki tek paket Microsoft.Data.Sqlite'tır.
 
 ## Lisans
-[MIT](LICENSE)
+
+[MIT](LICENSE) · [Üçüncü taraf bildirimleri](THIRD_PARTY_NOTICES.md)

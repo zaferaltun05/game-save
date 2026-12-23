@@ -1,171 +1,174 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Security.Cryptography;
 
 namespace GameSave.Core;
 
+/// <summary>
+/// Keeps every content once, named by its SHA-256, as <c>blobs/ab/ab….gz</c>. Nothing is trusted: a blob is checked when it is
+/// read, and before a new snapshot relies on one that is already there.
+/// </summary>
 public sealed class BlobStore
 {
-    public string BlobsRoot { get; }
+    /// <summary>Blobs that were found intact, with size and time at that moment, so that the next backup need not unpack them again.</summary>
+    private readonly ConcurrentDictionary<string, (long Length, DateTime Written)> _intact = new();
+    private readonly string _root;
 
-    public BlobStore(string blobsRoot)
+    public BlobStore(string root)
     {
-        BlobsRoot = Path.GetFullPath(blobsRoot);
-        Directory.CreateDirectory(BlobsRoot);
+        _root = Path.GetFullPath(root);
+        Directory.CreateDirectory(_root);
+        // Left over if the computer was switched off while a blob was written.
+        foreach (var file in Directory.EnumerateFiles(_root, "*.tmp", SearchOption.AllDirectories)) File.Delete(file);
     }
 
-    public string GetBlobPath(string sha256Hex)
+    public sealed record Stored(string Sha256, long Size, long NewBytes, bool IsBlank, bool Healed);
+
+    public string PathOf(string sha256)
     {
-        ValidateSha256(sha256Hex);
-        var normalized = sha256Hex.ToLowerInvariant();
-        return Path.Combine(BlobsRoot, normalized[..2], $"{normalized}.gz");
+        if (sha256.Length != 64 || !sha256.All(char.IsAsciiHexDigitLower)) throw new ArgumentException("This is not a SHA-256 value.", nameof(sha256));
+        return Path.Combine(_root, sha256[..2], $"{sha256}.gz");
     }
 
-    public static string ComputeFileSha256(string filePath)
+    /// <summary>Stores a file. Throws <see cref="BusyProblem"/> if it changes between the two readings.</summary>
+    public Stored Store(string path, string name, CancellationToken stop = default)
     {
-        using var fs = File.OpenRead(filePath);
-        return Convert.ToHexStringLower(SHA256.HashData(fs));
-    }
-
-    public static string ComputeBytesSha256(byte[] data) =>
-        Convert.ToHexStringLower(SHA256.HashData(data));
-
-    public (string Sha256, long StoredBytes, bool WasDeduplicated) StoreFile(string sourcePath)
-    {
-        var rawBytes = File.ReadAllBytes(sourcePath);
-        var sha = ComputeBytesSha256(rawBytes);
-        var blobPath = GetBlobPath(sha);
-
-        if (File.Exists(blobPath))
+        string sha;
+        long size;
+        bool blank;
+        using (var source = SaveFolder.OpenShared(path, name))
         {
-            return (sha, 0, true);
+            (sha, size, blank) = Digest(source, null, stop);
         }
+        var target = PathOf(sha);
+        var known = File.Exists(target);
+        if (known && IsIntact(sha)) return new Stored(sha, size, 0, blank && size > 0, false);
 
-        Directory.CreateDirectory(Path.GetDirectoryName(blobPath)!);
-        var tmpPath = $"{blobPath}.{Guid.NewGuid():N}.tmp";
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        var temporary = $"{target}.{Guid.NewGuid():N}.tmp";
         try
         {
-            using (var fs = File.Create(tmpPath))
-            using (var gz = new GZipStream(fs, CompressionLevel.Optimal))
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                gz.Write(rawBytes, 0, rawBytes.Length);
+                using (var gzip = new GZipStream(file, CompressionLevel.Optimal, leaveOpen: true))
+                using (var source = SaveFolder.OpenShared(path, name))
+                {
+                    if (Digest(source, gzip, stop).Sha != sha) throw new BusyProblem(name);
+                }
+                file.Flush(flushToDisk: true); // otherwise a power loss could leave a blob with the right name and no content
             }
-            var storedLen = new FileInfo(tmpPath).Length;
-            File.Move(tmpPath, blobPath, overwrite: true);
-            return (sha, storedLen, false);
+            var length = new FileInfo(temporary).Length;
+            File.Move(temporary, target, overwrite: true);
+            Remember(sha);
+            return new Stored(sha, size, length, blank && size > 0, Healed: known);
         }
         finally
         {
-            if (File.Exists(tmpPath)) File.Delete(tmpPath);
+            File.Delete(temporary);
         }
     }
 
-    public byte[] ReadBlobVerified(string expectedSha256)
+    /// <summary>Copies the content somewhere and throws if it is not exactly what was stored.</summary>
+    public void CopyTo(string sha256, Stream target, CancellationToken stop = default)
     {
-        var blobPath = GetBlobPath(expectedSha256);
-        if (!File.Exists(blobPath))
-            throw new InvalidDataException($"Missing vault blob for SHA-256 {expectedSha256}.");
-
-        using var fs = File.OpenRead(blobPath);
-        using var gz = new GZipStream(fs, CompressionMode.Decompress);
-        using var ms = new MemoryStream();
-        gz.CopyTo(ms);
-        var raw = ms.ToArray();
-        var actual = ComputeBytesSha256(raw);
-        if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+        var path = PathOf(sha256);
+        if (!File.Exists(path)) throw new Problem("blobMissing", ("blob", sha256[..12]));
+        try
         {
-            throw new InvalidDataException(
-                $"Blob integrity mismatch: expected {expectedSha256}, computed {actual}.");
+            using var gzip = new GZipStream(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete), CompressionMode.Decompress);
+            if (Digest(gzip, target, stop).Sha != sha256) throw new InvalidDataException();
         }
-        return raw;
+        catch (InvalidDataException)
+        {
+            _intact.TryRemove(sha256, out _);
+            throw new Problem("blobDamaged", ("blob", sha256[..12]));
+        }
+        Remember(sha256);
     }
 
-    public bool VerifyBlob(string expectedSha256)
+    public byte[] Read(string sha256)
+    {
+        using var memory = new MemoryStream();
+        CopyTo(sha256, memory);
+        return memory.ToArray();
+    }
+
+    /// <summary>Checks a blob completely, whatever was known about it before.</summary>
+    public bool Verify(string sha256, CancellationToken stop = default)
     {
         try
         {
-            _ = ReadBlobVerified(expectedSha256);
+            CopyTo(sha256, Stream.Null, stop);
             return true;
         }
-        catch
+        catch (Problem)
         {
             return false;
         }
     }
 
-    public IntegrityAuditResult AuditAllBlobs()
+    /// <summary>Like <see cref="Verify"/>, but trusts an earlier check if the file was not touched since.</summary>
+    public bool IsIntact(string sha256)
     {
-        var corrupt = new List<string>();
-        var checkedCount = 0;
-
-        if (Directory.Exists(BlobsRoot))
-        {
-            foreach (var file in Directory.EnumerateFiles(BlobsRoot, "*.gz", SearchOption.AllDirectories))
-            {
-                var expected = Path.GetFileNameWithoutExtension(file);
-                checkedCount++;
-                if (!VerifyBlob(expected))
-                {
-                    corrupt.Add(expected);
-                }
-            }
-        }
-
-        return new IntegrityAuditResult(
-            Id: $"audit-{Guid.NewGuid():N}"[..14],
-            RunUtc: DateTime.UtcNow.ToString("O"),
-            BlobsChecked: checkedCount,
-            BlobsCorrupt: corrupt.Count,
-            CorruptHashes: corrupt);
+        var info = new FileInfo(PathOf(sha256));
+        return (_intact.TryGetValue(sha256, out var seen) && seen == (info.Length, info.LastWriteTimeUtc)) || Verify(sha256);
     }
 
-    public (int BlobCount, long TotalStoredBytes) GetStorageUsage()
+    private void Remember(string sha256)
     {
-        if (!Directory.Exists(BlobsRoot)) return (0, 0);
-        var count = 0;
-        long bytes = 0;
-        foreach (var f in Directory.EnumerateFiles(BlobsRoot, "*.gz", SearchOption.AllDirectories))
-        {
-            count++;
-            bytes += new FileInfo(f).Length;
-        }
-        return (count, bytes);
+        var info = new FileInfo(PathOf(sha256));
+        if (info.Exists) _intact[sha256] = (info.Length, info.LastWriteTimeUtc);
     }
 
-    public int GarbageCollect(HashSet<string> referencedHashes)
+    public (int Count, long Bytes) Usage()
     {
-        if (!Directory.Exists(BlobsRoot)) return 0;
+        var files = new DirectoryInfo(_root).EnumerateFiles("*.gz", SearchOption.AllDirectories).ToList();
+        return (files.Count, files.Sum(f => f.Length));
+    }
+
+    public void Delete(string sha256)
+    {
+        _intact.TryRemove(sha256, out _);
+        File.Delete(PathOf(sha256));
+    }
+
+    /// <summary>Deletes everything that no snapshot needs.</summary>
+    public int Collect(IReadOnlySet<string> needed)
+    {
         var deleted = 0;
-        foreach (var file in Directory.EnumerateFiles(BlobsRoot, "*.gz", SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(_root, "*.gz", SearchOption.AllDirectories))
         {
-            var hash = Path.GetFileNameWithoutExtension(file);
-            if (!referencedHashes.Contains(hash))
-            {
-                File.Delete(file);
-                deleted++;
-            }
+            var sha = Path.GetFileNameWithoutExtension(file);
+            if (needed.Contains(sha)) continue;
+            _intact.TryRemove(sha, out _);
+            File.Delete(file);
+            deleted += 1;
         }
         return deleted;
     }
 
-    public byte[] ExportSnapshotAsZip(IReadOnlyList<SnapshotFileEntry> files)
+    /// <summary>Reads to the end, copies if wanted, and tells hash, length and whether there were only zero bytes.</summary>
+    internal static (string Sha, long Size, bool Blank) Digest(Stream source, Stream? copy, CancellationToken stop)
     {
-        using var ms = new MemoryStream();
-        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
+        try
         {
-            foreach (var f in files)
+            var (size, blank) = (0L, true);
+            for (int n; (n = source.Read(buffer)) > 0; size += n)
             {
-                var data = ReadBlobVerified(f.ContentSha256);
-                var entry = zip.CreateEntry(f.RelativePath.Replace('\\', '/'), CompressionLevel.Optimal);
-                using var es = entry.Open();
-                es.Write(data, 0, data.Length);
+                stop.ThrowIfCancellationRequested();
+                var piece = buffer.AsSpan(0, n);
+                hash.AppendData(piece);
+                copy?.Write(piece);
+                blank = blank && !piece.ContainsAnyExcept((byte)0);
             }
+            return (Convert.ToHexStringLower(hash.GetHashAndReset()), size, blank);
         }
-        return ms.ToArray();
-    }
-
-    private static void ValidateSha256(string hex)
-    {
-        if (string.IsNullOrWhiteSpace(hex) || hex.Length != 64 || !hex.All(Uri.IsHexDigit))
-            throw new ArgumentException($"Invalid SHA-256 hash: {hex}", nameof(hex));
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 }

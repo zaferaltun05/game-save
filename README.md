@@ -1,54 +1,62 @@
-# GameSave — Cartridge Vault
+<p align="center"><img src="assets/logo.svg" alt="GameSave logo" width="96" height="96"></p>
 
-> Local, versioned, corruption-proof game save backup and safe restore manager built with **C# / .NET 10**, **SQLite**, and a **SHA-256 content-addressed vault**.
+# GameSave
 
-Türkçe dokümantasyon: [README.tr.md](README.tr.md)
+Backs up your game saves by itself, on your own computer. It waits until the game has finished writing, keeps milestones for
+ever, shows what is different between two saves and puts an old one back completely or not at all.
 
-![GameSave Dark UI (English)](docs/screenshots/vault-dark-en.png)
+[Türkçe](README.tr.md) · [User guide](docs/USER_GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Limitations](docs/KNOWN_LIMITATIONS.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
-## Why GameSave?
-Cloud sync services frequently overwrite healthy saves with zero-byte or crash-corrupted files and rarely provide multi-version rollback or support for standalone/modded games. **GameSave** runs 100% locally with zero external launcher API calls:
-- **Content-Addressed Deduplication:** Stores files in a gzip-compressed SHA-256 blob vault (`vault/blobs/<ab>/<sha256>.gz`) so unchanged files across snapshots consume zero extra bytes.
-- **Corrupted-Save Anomaly Guard:** Compares each new snapshot against the last healthy snapshot and flags zero-byte truncations, >80% size collapses, or >50% missing file counts—without ever letting an anomaly snapshot evict healthy history during retention pruning.
-- **Pre-Verified Atomic Safe Restore:** Before modifying the live save folder, GameSave verifies the SHA-256 of every required blob, previews the exact file diff (`Add` / `Overwrite` / `Unchanged`), takes an automatic `Pre-Restore` safety backup of the live folder, and restores atomically.
-- **Offline Launcher Discovery:** Read-only local parser for Steam (`libraryfolders.vdf`, `appmanifest_*.acf`) and Epic Games (`Manifests/*.item`) plus bundled offline save-location templates.
-- **ZIP Export & Vault Integrity Audit:** Export any snapshot as a verified `.zip` archive and audit every blob in the vault on demand.
-- **Bilingual & Dual Theme:** English (default) and Turkish (`EN` / `TR`), Dark and Light themes.
+![Snapshots of a game with a recognised crash](docs/screenshots/vault-dark-en.png)
 
-![GameSave Light UI (Turkish)](docs/screenshots/vault-light-tr.png)
+## What it does
 
-## Tech Stack
-- **Core & App:** C# / .NET 10 (`net10.0`)
-- **Database:** SQLite (`Microsoft.Data.Sqlite`, WAL mode)
-- **Compression & Hashing:** `System.IO.Compression` (GZip & ZIP), `System.Security.Cryptography.SHA256`
-- **UI:** Local hardened `127.0.0.1` web UI (`Origin`, `Host`, and `Content-Type` enforcement)
-- **Testing:** xUnit (`dotnet test`)
+- **Watches the save folder.** After a change it waits for a moment of quiet. If the game still has a file open for writing,
+  or if anything changes while it is read, the attempt is thrown away and made again. A half-written state is never stored.
+- **Does not disturb the game.** Files are read in a way that lets the game write, rename and delete them meanwhile.
+- **Keeps what matters.** Pinned snapshots and those made by hand are never deleted automatically. Of the automatic ones stay
+  the last *n*, and one per day for some days. Before you accept smaller limits, you see how many would go.
+- **Notes and tags** for milestones, with search.
+- **Shows differences** between two snapshots or a snapshot and the folder now: added, deleted, changed and renamed files, and
+  for text files the changed lines.
+- **Restores all or nothing.** You see first what would happen. All contents are checked, a state that is not saved yet is saved,
+  and if anything fails in the middle, even the power, the old state comes back.
+- **Recognises damaged saves:** emptied files, files full of zero bytes, sudden shrinking, missing files. They are marked and
+  never push out healthy snapshots.
+- **Stores every content once,** compressed and named by its SHA-256. Damaged contents are found and, if the same file still
+  exists, repaired by the next backup.
+- **Finds games** of Steam and Epic from their local files, and knows the save folders of eight games.
+- English and Turkish, dark and light.
 
-## Quick Start
+| Difference between two snapshots | Before a restore | Turkish, light |
+|---|---|---|
+| ![Difference](docs/screenshots/compare-dark-tr.png) | ![Restore](docs/screenshots/restore-light-en.png) | ![Turkish](docs/screenshots/vault-light-tr.png) |
+
+## Start
+
+**Package (Windows, 64 bit):** unpack the ZIP and start `GameSave.exe`. Nothing has to be installed. The page opens at
+`http://127.0.0.1:43210`; keep the black window open, because GameSave watches only while it runs. Backups lie in the folder
+`vault` next to the program.
+
+**Source:** with the .NET 10 SDK
+
 ```powershell
-dotnet build GameSave.sln -c Release
-dotnet test GameSave.sln -c Release
-dotnet run --project src/GameSave.App/GameSave.App.csproj -- --port 43210
+dotnet run --project src/GameSave.App -c Release
 ```
-To explore with an isolated sample save folder (never touches real games):
+
+`--help` lists the options, for example `--vault D:\Backups` or `--port 0`.
+
+## Development
+
 ```powershell
-dotnet run --project src/GameSave.App/GameSave.App.csproj -- --port 43210 --seed-sample
+dotnet test -c Release                      # 115 tests
+npm ci                                      # only for the interface check
+dotnet build -c Release; npm run test:ui    # 17 checks in a real Chrome; BROWSER_CHANNEL=msedge for Edge
+powershell -File scripts/package.ps1 -SmokeTest
 ```
 
-## Packaging & Verification
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1 -Version 1.0.0 -SmokeTest
-```
+C# on .NET 10, SQLite, and a page without a framework. The only package in the program is Microsoft.Data.Sqlite.
 
-## Documentation
-- [Architecture](docs/ARCHITECTURE.md)
-- [User Guide](docs/USER_GUIDE.md)
-- [Known Limitations](docs/KNOWN_LIMITATIONS.md)
-- [Publish Checklist](docs/PUBLISH.md)
-- [Security Policy](SECURITY.md)
-- [Contributing](CONTRIBUTING.md)
-- [Changelog](CHANGELOG.md)
-- [Third-Party Notices](THIRD_PARTY_NOTICES.md)
+## Licence
 
-## License
-[MIT](LICENSE)
+[MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

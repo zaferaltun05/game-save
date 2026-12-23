@@ -3,24 +3,27 @@ using System.Text.RegularExpressions;
 
 namespace GameSave.Core;
 
+public sealed record SaveTemplate(string Id, string Title, string Launcher, string AppId, string PathTemplate, string ResolvedPath);
+public sealed record DiscoveredGame(string Title, string LauncherType, string LauncherAppId, string InstallPath, string SuggestedSavePath, bool SavePathExists, bool IsKnownPath);
+
 public static partial class LauncherDiscovery
 {
     public static IReadOnlyList<SaveTemplate> GetBundledTemplates()
     {
-        var raw = new (string Id, string Title, string Launcher, string AppId, string Exe, string PathTemplate)[]
+        var raw = new (string Id, string Title, string Launcher, string AppId, string PathTemplate)[]
         {
-            ("tpl-elden", "Elden Ring", "Steam", "1245620", "eldenring.exe", "%APPDATA%\\EldenRing"),
-            ("tpl-cyberpunk", "Cyberpunk 2077", "GOG", "1423049311", "Cyberpunk2077.exe", "%SAVEDGAMES%\\CD Projekt Red\\Cyberpunk 2077"),
-            ("tpl-stardew", "Stardew Valley", "Steam", "413150", "Stardew Valley.exe", "%APPDATA%\\StardewValley\\Saves"),
-            ("tpl-hades", "Hades", "Steam", "1145360", "Hades.exe", "%SAVEDGAMES%\\Hades"),
-            ("tpl-witcher3", "The Witcher 3", "GOG", "1207664643", "witcher3.exe", "%DOCUMENTS%\\The Witcher 3\\gamesaves"),
-            ("tpl-valheim", "Valheim", "Steam", "892970", "valheim.exe", "%USERPROFILE%\\AppData\\LocalLow\\IronGate\\Valheim\\worlds_local"),
-            ("tpl-bg3", "Baldur's Gate 3", "Steam", "1086940", "bg3.exe", "%LOCALAPPDATA%\\Larian Studios\\Baldur's Gate 3\\PlayerProfiles"),
-            ("tpl-minecraft", "Minecraft (Java)", "Standalone", "", "javaw.exe", "%APPDATA%\\.minecraft\\saves")
+            ("tpl-elden", "Elden Ring", "Steam", "1245620", "%APPDATA%\\EldenRing"),
+            ("tpl-cyberpunk", "Cyberpunk 2077", "GOG", "1423049311", "%SAVEDGAMES%\\CD Projekt Red\\Cyberpunk 2077"),
+            ("tpl-stardew", "Stardew Valley", "Steam", "413150", "%APPDATA%\\StardewValley\\Saves"),
+            ("tpl-hades", "Hades", "Steam", "1145360", "%SAVEDGAMES%\\Hades"),
+            ("tpl-witcher3", "The Witcher 3", "GOG", "1207664643", "%DOCUMENTS%\\The Witcher 3\\gamesaves"),
+            ("tpl-valheim", "Valheim", "Steam", "892970", "%USERPROFILE%\\AppData\\LocalLow\\IronGate\\Valheim\\worlds_local"),
+            ("tpl-bg3", "Baldur's Gate 3", "Steam", "1086940", "%LOCALAPPDATA%\\Larian Studios\\Baldur's Gate 3\\PlayerProfiles"),
+            ("tpl-minecraft", "Minecraft (Java)", "Standalone", "", "%APPDATA%\\.minecraft\\saves")
         };
 
         return raw.Select(r => new SaveTemplate(
-            r.Id, r.Title, r.Launcher, r.AppId, r.Exe, r.PathTemplate, ExpandPathTokens(r.PathTemplate))).ToList();
+            r.Id, r.Title, r.Launcher, r.AppId, r.PathTemplate, ExpandPathTokens(r.PathTemplate))).ToList();
     }
 
     public static string ExpandPathTokens(string template)
@@ -52,7 +55,7 @@ public static partial class LauncherDiscovery
         var vdfPath = Path.Combine(steamRoot, "steamapps", "libraryfolders.vdf");
         if (File.Exists(vdfPath))
         {
-            var text = File.ReadAllText(vdfPath);
+            var text = ReadText(vdfPath);
             foreach (Match m in VdfPathRegex().Matches(text))
             {
                 var p = m.Groups[1].Value.Replace("\\\\", "\\");
@@ -68,7 +71,7 @@ public static partial class LauncherDiscovery
 
             foreach (var acf in Directory.EnumerateFiles(steamapps, "appmanifest_*.acf"))
             {
-                var content = File.ReadAllText(acf);
+                var content = ReadText(acf);
                 var appId = ExtractAcfField(content, "appid");
                 var name = ExtractAcfField(content, "name");
                 var installDir = ExtractAcfField(content, "installdir");
@@ -86,7 +89,8 @@ public static partial class LauncherDiscovery
                     LauncherAppId: appId,
                     InstallPath: fullInstall,
                     SuggestedSavePath: suggested,
-                    SavePathExists: Directory.Exists(suggested)));
+                    SavePathExists: Directory.Exists(suggested),
+                    IsKnownPath: tpl is not null));
             }
         }
 
@@ -107,7 +111,7 @@ public static partial class LauncherDiscovery
         {
             try
             {
-                using var doc = JsonDocument.Parse(File.ReadAllText(itemFile));
+                using var doc = JsonDocument.Parse(ReadText(itemFile));
                 var root = doc.RootElement;
                 var name = root.TryGetProperty("DisplayName", out var dn) ? dn.GetString() ?? "" : "";
                 var appName = root.TryGetProperty("AppName", out var an) ? an.GetString() ?? "" : "";
@@ -122,9 +126,10 @@ public static partial class LauncherDiscovery
                     LauncherAppId: appName,
                     InstallPath: installLoc,
                     SuggestedSavePath: suggested,
-                    SavePathExists: Directory.Exists(suggested)));
+                    SavePathExists: Directory.Exists(suggested),
+                    IsKnownPath: tpl is not null));
             }
-            catch
+            catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException)
             {
                 // Ignore malformed third-party manifest files cleanly.
             }
@@ -138,12 +143,28 @@ public static partial class LauncherDiscovery
         var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
 
-        if (!string.IsNullOrWhiteSpace(pf86))
-            all.AddRange(DiscoverSteamLibrary(Path.Combine(pf86, "Steam")));
+        // Steam writes down where it is installed; the usual folder is only a guess.
+        var steam = OperatingSystem.IsWindows() ? Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string : null;
+        if (steam is not null || !string.IsNullOrWhiteSpace(pf86))
+            all.AddRange(DiscoverSteamLibrary(steam ?? Path.Combine(pf86, "Steam")));
         if (!string.IsNullOrWhiteSpace(programData))
             all.AddRange(DiscoverEpicManifests(Path.Combine(programData, "Epic", "EpicGamesLauncher", "Data", "Manifests")));
 
         return all;
+    }
+
+    /// <summary>A launcher may be writing its files at this moment; then they are left out.</summary>
+    private static string ReadText(string path)
+    {
+        try
+        {
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            return reader.ReadToEnd();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return "";
+        }
     }
 
     private static string ExtractAcfField(string acfContent, string key)

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GameSave.App/GameSave.App.csproj" />
+    <Project Path="src/GameSave.Core/GameSave.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GameSave.Tests/GameSave.Tests.csproj" />
+  </Folder>
+</Solution>

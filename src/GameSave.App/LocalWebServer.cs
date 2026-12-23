@@ -1,354 +1,311 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using GameSave.Core;
 
 namespace GameSave.App;
 
+/// <summary>The page and its API, only for this computer and only for this page.</summary>
 public sealed class LocalWebServer : IDisposable
 {
-    private static readonly JsonSerializerOptions JsonOpts = new()
+    public static readonly string Version = typeof(LocalWebServer).Assembly.GetName().Version!.ToString(3);
+    private const int MostBody = 64 * 1024;
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }, RespectNullableAnnotations = true };
+    private static readonly Dictionary<string, string> Types = new()
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = false
+        [".html"] = "text/html; charset=utf-8", [".css"] = "text/css; charset=utf-8", [".js"] = "text/javascript; charset=utf-8", [".json"] = "application/json; charset=utf-8", [".svg"] = "image/svg+xml",
     };
 
-    private readonly VaultDatabase _db;
-    private readonly BlobStore _blobs;
-    private readonly SnapshotEngine _engine;
-    private readonly string _vaultRoot;
-    private readonly string _webRoot;
-    private readonly HttpListener _listener = new();
-    private readonly CancellationTokenSource _cts = new();
-    private Task? _loopTask;
+    private readonly Vault _vault;
+    private readonly Sentry _sentry;
+    private readonly Dictionary<string, string> _files;
+    private readonly HttpListener _listener;
+    private readonly string _run = Guid.NewGuid().ToString("N")[..8];
+    private readonly CancellationTokenSource _stop = new();
+    private long _revision;
 
-    public int Port { get; private set; }
+    public int Port { get; }
     public string BaseUrl => $"http://127.0.0.1:{Port}";
 
-    public LocalWebServer(VaultDatabase db, BlobStore blobs, SnapshotEngine engine, string vaultRoot, string webRoot, int port = 0)
+    public LocalWebServer(Vault vault, Sentry sentry, string webRoot, int port = 0)
     {
-        _db = db;
-        _blobs = blobs;
-        _engine = engine;
-        _vaultRoot = Path.GetFullPath(vaultRoot);
-        _webRoot = Path.GetFullPath(webRoot);
-        Port = port == 0 ? PickFreePort() : port;
-        _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
+        (_vault, _sentry) = (vault, sentry);
+        // Only what is in this list can be fetched; an address is never turned into a path.
+        _files = Directory.EnumerateFiles(webRoot, "*", SearchOption.AllDirectories).Where(f => Types.ContainsKey(Path.GetExtension(f)))
+            .ToDictionary(f => "/" + Path.GetRelativePath(webRoot, f).Replace('\\', '/'));
+        _files["/"] = _files["/index.html"];
+        (_listener, Port) = Listen(port);
+        _vault.Changed += Touch;
+        _sentry.Changed += Touch;
+        _ = Task.Run(ServeAsync);
     }
 
-    public void Start()
-    {
-        _listener.Start();
-        _loopTask = Task.Run(() => ServeLoopAsync(_cts.Token));
-    }
+    private void Touch() => Interlocked.Increment(ref _revision);
 
-    private async Task ServeLoopAsync(CancellationToken ct)
+    private static (HttpListener, int) Listen(int port)
     {
-        while (!ct.IsCancellationRequested && _listener.IsListening)
+        for (var attempt = 0; ; attempt += 1)
         {
-            HttpListenerContext ctx;
+            var real = port != 0 ? port : FreePort();
+            var listener = new HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{real}/");
             try
             {
-                ctx = await _listener.GetContextAsync().WaitAsync(ct);
+                listener.Start();
+                return (listener, real);
             }
-            catch
+            catch (HttpListenerException) when (port == 0 && attempt < 10)
             {
-                break;
+                // Somebody else took the free port in between.
             }
-            _ = Task.Run(() => HandleContextAsync(ctx), ct);
         }
     }
 
-    private async Task HandleContextAsync(HttpListenerContext ctx)
+    private static int FreePort()
     {
-        var req = ctx.Request;
-        var res = ctx.Response;
-        res.Headers["X-Content-Type-Options"] = "nosniff";
-        res.Headers["Referrer-Policy"] = "no-referrer";
-        res.Headers["Cache-Control"] = "no-store";
+        using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
+    }
 
+    // ---- requests -----------------------------------------------------------------------------------------
+
+    private async Task ServeAsync()
+    {
+        while (_listener.IsListening)
+        {
+            try
+            {
+                var context = await _listener.GetContextAsync();
+                _ = Task.Run(() => HandleAsync(context));
+            }
+            catch (Exception e) when (e is HttpListenerException or ObjectDisposedException or InvalidOperationException)
+            {
+                if (!_listener.IsListening) return;
+            }
+        }
+    }
+
+    private async Task HandleAsync(HttpListenerContext context)
+    {
+        var (request, response) = (context.Request, context.Response);
+        response.Headers["X-Content-Type-Options"] = "nosniff";
+        response.Headers["Referrer-Policy"] = "no-referrer";
+        response.Headers["Cache-Control"] = "no-store";
+        response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+        response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
+        response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
         try
         {
-            if (!IsAllowedHost(req.UserHostName))
+            try
             {
-                await WriteJsonAsync(res, 403, new { error = "Forbidden host header." });
-                return;
+                await AnswerAsync(request, response);
             }
-
-            var path = req.Url?.AbsolutePath ?? "/";
-            var method = req.HttpMethod.ToUpperInvariant();
-
-            if (path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+            catch (Exception e) when (e is not (HttpListenerException or OperationCanceledException))
             {
-                if (method is "POST" or "PUT" or "DELETE" or "PATCH")
+                var problem = Problem.From(e);
+                if (problem is null) Console.Error.WriteLine(e);
+                var status = problem?.Key switch { null => 500, "notFound" => 404, "busy" or "pinned" or "pathUsed" or "undoPending" => 409, "diskFull" or "diskError" => 507, _ => 400 };
+                await SendAsync(response, status, new { error = problem?.Key ?? "unexpected", values = problem?.Values });
+            }
+        }
+        catch (Exception e) when (e is HttpListenerException or OperationCanceledException or InvalidOperationException or IOException)
+        {
+            response.Abort(); // the browser has gone away, or the answer had already begun
+        }
+    }
+
+    private async Task AnswerAsync(HttpListenerRequest request, HttpListenerResponse response)
+    {
+        var path = request.Url?.AbsolutePath ?? "/";
+        // Against other websites, also under a name of their own that leads to 127.0.0.1.
+        var site = request.Headers["Sec-Fetch-Site"];
+        var opened = path == "/" && request.Headers["Sec-Fetch-Mode"] == "navigate"; // a link to the page is harmless
+        if (request.UserHostName != $"127.0.0.1:{Port}" || (request.Headers["Origin"] is { } origin && origin != BaseUrl) || (site is not (null or "same-origin" or "none") && !opened))
+        {
+            await SendAsync(response, 403, new { error = "foreign" });
+            return;
+        }
+        if (!path.StartsWith("/api/", StringComparison.Ordinal))
+        {
+            if (!_files.TryGetValue(path, out var file)) throw new Problem("notFound");
+            if (request.HttpMethod is not ("GET" or "HEAD")) { await RefuseMethodAsync(response, "GET, HEAD"); return; }
+            var data = await File.ReadAllBytesAsync(file, _stop.Token);
+            response.ContentType = Types[Path.GetExtension(file)];
+            response.ContentLength64 = data.Length;
+            if (request.HttpMethod == "GET") await response.OutputStream.WriteAsync(data, _stop.Token);
+            response.Close();
+            return;
+        }
+        switch (request.HttpMethod)
+        {
+            case "GET":
+                await GetAsync(path["/api/".Length..].Split('/'), request, response);
+                break;
+            case "POST" or "DELETE":
+                if (request.ContentType?.Split(';')[0].Trim().ToLowerInvariant() != "application/json") { await SendAsync(response, 415, new { error = "badRequest" }); return; }
+                var body = await ReadBodyAsync(request);
+                if (body is null) { await SendAsync(response, 413, new { error = "badRequest" }); return; }
+                await ChangeAsync(request.HttpMethod, path["/api/".Length..].Split('/'), body, response);
+                break;
+            default:
+                await RefuseMethodAsync(response, "GET, POST, DELETE");
+                break;
+        }
+    }
+
+    private static Task RefuseMethodAsync(HttpListenerResponse response, string allowed)
+    {
+        response.Headers["Allow"] = allowed;
+        return SendAsync(response, 405, new { error = "badRequest" });
+    }
+
+    // ---- reading ------------------------------------------------------------------------------------------
+
+    private async Task GetAsync(string[] path, HttpListenerRequest request, HttpListenerResponse response)
+    {
+        var query = request.QueryString;
+        switch (path)
+        {
+            case ["state"]:
+                var revision = $"{_run}-{Interlocked.Read(ref _revision)}"; // read first: a change during the answer must show up next time
+                if (query["since"] == revision)
                 {
-                    var origin = req.Headers["Origin"];
-                    if (!string.IsNullOrEmpty(origin) && !IsAllowedOrigin(origin))
-                    {
-                        await WriteJsonAsync(res, 403, new { error = "Forbidden cross-origin request." });
-                        return;
-                    }
-                    if (req.ContentLength64 > 0)
-                    {
-                        var ctype = req.ContentType ?? "";
-                        if (!ctype.StartsWith("application/json", StringComparison.OrdinalIgnoreCase))
-                        {
-                            await WriteJsonAsync(res, 415, new { error = "Content-Type must be application/json." });
-                            return;
-                        }
-                    }
+                    response.StatusCode = 204;
+                    response.Close();
+                    return;
                 }
-
-                await HandleApiAsync(req, res, method, path);
+                await SendAsync(response, 200, new
+                {
+                    app = "GameSave", version = Version, revision, vault = _vault.Root, stats = _vault.Stats(), games = _vault.Games(), snapshots = _vault.Snapshots(),
+                    watch = _sentry.Status, audit = _vault.LastAudit(), damaged = _vault.DamagedSnapshots(), templates = LauncherDiscovery.GetBundledTemplates(),
+                });
                 return;
-            }
-
-            await ServeStaticAsync(res, path);
-        }
-        catch (KeyNotFoundException ex)
-        {
-            await WriteJsonAsync(res, 404, new { error = ex.Message });
-        }
-        catch (DirectoryNotFoundException ex)
-        {
-            await WriteJsonAsync(res, 400, new { error = ex.Message });
-        }
-        catch (ArgumentException ex)
-        {
-            await WriteJsonAsync(res, 400, new { error = ex.Message });
-        }
-        catch (JsonException)
-        {
-            await WriteJsonAsync(res, 400, new { error = "Invalid JSON request body." });
-        }
-        catch (Exception ex)
-        {
-            await WriteJsonAsync(res, 500, new { error = ex.Message });
+            case ["games", var id, "retention"]:
+                await SendAsync(response, 200, new { deletes = _vault.WouldPrune(id, Number(query["keepLast"]), Number(query["keepDays"])) });
+                return;
+            case ["compare"]:
+                await SendAsync(response, 200, await Task.Run(() => _vault.Compare(query["from"] ?? "", To(query["to"]), _stop.Token)));
+                return;
+            case ["compare", "file"]:
+                await SendAsync(response, 200, await _vault.CompareFileAsync(query["from"] ?? "", To(query["to"]), query["path"] ?? throw new Problem("badRequest"), _stop.Token));
+                return;
+            case ["snapshots", var id, "zip"]:
+                await using (var zip = await _vault.ExportAsync(id, _stop.Token))
+                {
+                    response.ContentType = "application/zip";
+                    response.Headers["Content-Disposition"] = $"attachment; filename=\"{id}.zip\"";
+                    response.ContentLength64 = zip.Length;
+                    await zip.CopyToAsync(response.OutputStream, _stop.Token);
+                }
+                response.Close();
+                return;
+            default:
+                throw new Problem("notFound");
         }
     }
 
-    private async Task HandleApiAsync(HttpListenerRequest req, HttpListenerResponse res, string method, string path)
+    private static string? To(string? value) => value switch { null => throw new Problem("badRequest"), "now" => null, _ => value };
+    private static int Number(string? value) => int.TryParse(value, out var n) && n is >= 0 and <= 1000 ? n : throw new Problem("badRequest");
+
+    // ---- changing -----------------------------------------------------------------------------------------
+
+    private sealed record GameBody(string? Title, string? Launcher, string? AppId, string? SavePath, bool Watch = true, int QuietSeconds = 5, int KeepLast = 20, int KeepDays = 14)
     {
-        if (method == "GET" && path == "/api/state")
+        public GameInput Input => new(Title ?? "", Launcher ?? "", AppId ?? "", SavePath ?? "", Watch, QuietSeconds, KeepLast, KeepDays);
+    }
+    private sealed record SnapshotBody(string? Note, string[]? Tags, bool? Pinned, bool ConfirmHealthy = false);
+    private sealed record RestoreBody(bool KeepExtra = false);
+
+    private async Task ChangeAsync(string method, string[] path, byte[] body, HttpListenerResponse response)
+    {
+        T Read<T>()
         {
-            await WriteJsonAsync(res, 200, new
+            try
             {
-                version = "1.0.0",
-                vaultRoot = _vaultRoot,
-                stats = _engine.GetStats(),
-                games = _db.ListGames(),
-                snapshots = _db.ListSnapshots(),
-                templates = LauncherDiscovery.GetBundledTemplates(),
-                latestAudit = _db.GetLatestAudit()
-            });
-            return;
+                return JsonSerializer.Deserialize<T>(body, Json) ?? throw new Problem("badRequest");
+            }
+            catch (JsonException)
+            {
+                throw new Problem("badRequest");
+            }
         }
-
-        if (method == "POST" && path == "/api/games")
+        object? answer;
+        switch (method, path)
         {
-            var body = await ReadJsonAsync(req);
-            var title = GetStr(body, "title");
-            var launcher = GetStr(body, "launcherType", "Standalone");
-            var appId = GetStr(body, "launcherAppId");
-            var exe = GetStr(body, "exeName");
-            var savePath = GetStr(body, "savePath");
-            var autoExit = GetBool(body, "autoOnExit", true);
-            var maxVer = GetInt(body, "maxVersions", 20);
-
-            var game = _db.AddGame(title, launcher, appId, exe, savePath, autoExit, maxVer);
-            await WriteJsonAsync(res, 201, game);
-            return;
+            case ("POST", ["games"]):
+                answer = _vault.AddGame(Read<GameBody>().Input);
+                _sentry.Sync();
+                break;
+            case ("POST", ["games", var id]):
+                answer = _vault.UpdateGame(id, Read<GameBody>().Input);
+                _sentry.Sync();
+                break;
+            case ("DELETE", ["games", var id]):
+                _vault.DeleteGame(id);
+                _sentry.Sync();
+                answer = new { };
+                break;
+            case ("POST", ["games", var id, "backup"]):
+                var wish = Read<SnapshotBody>();
+                answer = await _vault.BackupAsync(id, wish.Note ?? "", wish.Tags, wish.Pinned ?? false, stop: _stop.Token);
+                break;
+            case ("POST", ["snapshots", var id]):
+                var edit = Read<SnapshotBody>();
+                answer = _vault.EditSnapshot(id, edit.Note, edit.Tags, edit.Pinned, edit.ConfirmHealthy);
+                break;
+            case ("DELETE", ["snapshots", var id]):
+                _vault.DeleteSnapshot(id);
+                answer = new { };
+                break;
+            case ("POST", ["snapshots", var id, "restore"]):
+                answer = await _vault.RestoreAsync(id, Read<RestoreBody>().KeepExtra, _stop.Token);
+                break;
+            case ("POST", ["audit"]):
+                answer = await _vault.AuditAsync(_stop.Token);
+                break;
+            case ("POST", ["discover"]):
+                answer = new { games = LauncherDiscovery.DiscoverDefaultWindowsLaunchers() };
+                break;
+            case ("POST", ["sample"]):
+                answer = await Samples.CreateAsync(_vault);
+                _sentry.Sync();
+                break;
+            default:
+                throw new Problem("notFound");
         }
-
-        if (method == "POST" && path == "/api/seed-sample")
-        {
-            var sampleDir = Path.Combine(_vaultRoot, "sample-saves", "ChronoOdyssey");
-            Directory.CreateDirectory(sampleDir);
-            File.WriteAllText(Path.Combine(sampleDir, "slot1.sav"),
-                "CHRONO_ODYSSEY_SAVE_V1\nHero=Aria\nLevel=42\nZone=EmeraldCitadel\nGold=18450\n" + new string('A', 512));
-            File.WriteAllText(Path.Combine(sampleDir, "profile.cfg"),
-                "difficulty=hard\nautosave=true\nchapter=7\n");
-
-            var game = _db.AddGame("Chrono Odyssey (Sample)", "Standalone", "sample-01", "chrono.exe", sampleDir, true, 15);
-            var snap = _engine.CreateSnapshot(game.Id, "Manual", "Chapter 7 — Before Boss");
-            await WriteJsonAsync(res, 201, new { game, snapshot = snap });
-            return;
-        }
-
-        if (method == "POST" && path == "/api/audit")
-        {
-            var audit = _blobs.AuditAllBlobs();
-            _db.RecordAudit(audit);
-            await WriteJsonAsync(res, 200, audit);
-            return;
-        }
-
-        if (method == "POST" && path == "/api/discover")
-        {
-            var body = await ReadJsonAsync(req);
-            var customSteam = GetStr(body, "steamRoot");
-            var discovered = string.IsNullOrWhiteSpace(customSteam)
-                ? LauncherDiscovery.DiscoverDefaultWindowsLaunchers()
-                : LauncherDiscovery.DiscoverSteamLibrary(customSteam);
-            await WriteJsonAsync(res, 200, new { discovered });
-            return;
-        }
-
-        var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        // /api/games/{id}
-        if (parts.Length == 3 && parts[1] == "games" && method == "DELETE")
-        {
-            var ok = _db.DeleteGame(parts[2]);
-            await WriteJsonAsync(res, ok ? 200 : 404, new { deleted = ok });
-            return;
-        }
-
-        // /api/games/{id}/backup
-        if (parts.Length == 4 && parts[1] == "games" && parts[3] == "backup" && method == "POST")
-        {
-            var body = await ReadJsonAsync(req);
-            var label = GetStr(body, "label");
-            var trigger = GetStr(body, "triggerType", "Manual");
-            var snap = _engine.CreateSnapshot(parts[2], trigger, label);
-            await WriteJsonAsync(res, 201, snap);
-            return;
-        }
-
-        // /api/snapshots/{id}/pin
-        if (parts.Length == 4 && parts[1] == "snapshots" && parts[3] == "pin" && method == "POST")
-        {
-            var updated = _db.TogglePin(parts[2]) ?? throw new KeyNotFoundException("Snapshot not found.");
-            await WriteJsonAsync(res, 200, updated);
-            return;
-        }
-
-        // /api/snapshots/{id}/preview
-        if (parts.Length == 4 && parts[1] == "snapshots" && parts[3] == "preview" && method == "GET")
-        {
-            var preview = _engine.PreviewRestore(parts[2]);
-            await WriteJsonAsync(res, 200, preview);
-            return;
-        }
-
-        // /api/snapshots/{id}/restore
-        if (parts.Length == 4 && parts[1] == "snapshots" && parts[3] == "restore" && method == "POST")
-        {
-            var result = _engine.RestoreSnapshot(parts[2]);
-            await WriteJsonAsync(res, result.Succeeded ? 200 : 409, result);
-            return;
-        }
-
-        // /api/snapshots/{id}/export-zip
-        if (parts.Length == 4 && parts[1] == "snapshots" && parts[3] == "export-zip" && method == "GET")
-        {
-            var snap = _db.GetSnapshot(parts[2]) ?? throw new KeyNotFoundException("Snapshot not found.");
-            var files = _db.GetSnapshotFiles(snap.Id);
-            var zipBytes = _blobs.ExportSnapshotAsZip(files);
-            res.StatusCode = 200;
-            res.ContentType = "application/zip";
-            res.Headers["Content-Disposition"] = $"attachment; filename=\"{snap.Id}.zip\"";
-            res.ContentLength64 = zipBytes.Length;
-            await res.OutputStream.WriteAsync(zipBytes);
-            res.Close();
-            return;
-        }
-
-        await WriteJsonAsync(res, 404, new { error = "Not found." });
+        await SendAsync(response, 200, answer);
     }
 
-    private async Task ServeStaticAsync(HttpListenerResponse res, string urlPath)
+    private static async Task<byte[]?> ReadBodyAsync(HttpListenerRequest request)
     {
-        var rel = urlPath == "/" ? "index.html" : urlPath.TrimStart('/');
-        var fullPath = SnapshotEngine.ResolveSafeChildPath(_webRoot, rel);
-        if (!File.Exists(fullPath))
+        if (request.ContentLength64 > MostBody) return null;
+        using var memory = new MemoryStream();
+        var buffer = new byte[8192];
+        for (int n; (n = await request.InputStream.ReadAsync(buffer)) > 0;)
         {
-            await WriteJsonAsync(res, 404, new { error = "File not found." });
-            return;
+            memory.Write(buffer, 0, n);
+            if (memory.Length > MostBody) return null; // the length may also be missing
         }
-
-        var ext = Path.GetExtension(fullPath).ToLowerInvariant();
-        res.ContentType = ext switch
-        {
-            ".html" => "text/html; charset=utf-8",
-            ".css" => "text/css; charset=utf-8",
-            ".js" => "application/javascript; charset=utf-8",
-            ".json" => "application/json; charset=utf-8",
-            ".svg" => "image/svg+xml",
-            ".png" => "image/png",
-            _ => "application/octet-stream"
-        };
-
-        var data = await File.ReadAllBytesAsync(fullPath);
-        res.StatusCode = 200;
-        res.ContentLength64 = data.Length;
-        await res.OutputStream.WriteAsync(data);
-        res.Close();
+        return memory.ToArray();
     }
 
-    private static bool IsAllowedHost(string? host)
+    private static async Task SendAsync(HttpListenerResponse response, int status, object payload)
     {
-        if (string.IsNullOrWhiteSpace(host)) return false;
-        var h = host.Split(':')[0].ToLowerInvariant();
-        return h is "127.0.0.1" or "localhost";
-    }
-
-    private bool IsAllowedOrigin(string origin)
-    {
-        return string.Equals(origin, $"http://127.0.0.1:{Port}", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(origin, $"http://localhost:{Port}", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static async Task<JsonElement> ReadJsonAsync(HttpListenerRequest req)
-    {
-        if (req.ContentLength64 <= 0)
-            return JsonDocument.Parse("{}").RootElement;
-        if (req.ContentLength64 > 1_048_576)
-            throw new ArgumentException("Request body too large.");
-        using var reader = new StreamReader(req.InputStream, Encoding.UTF8);
-        var text = await reader.ReadToEndAsync();
-        if (string.IsNullOrWhiteSpace(text)) return JsonDocument.Parse("{}").RootElement;
-        return JsonDocument.Parse(text).RootElement;
-    }
-
-    private static string GetStr(JsonElement el, string prop, string fallback = "") =>
-        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String
-            ? v.GetString() ?? fallback
-            : fallback;
-
-    private static bool GetBool(JsonElement el, string prop, bool fallback) =>
-        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(prop, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False
-            ? v.GetBoolean()
-            : fallback;
-
-    private static int GetInt(JsonElement el, string prop, int fallback) =>
-        el.ValueKind == JsonValueKind.Object && el.TryGetProperty(prop, out var v) && v.TryGetInt32(out var n)
-            ? n
-            : fallback;
-
-    private static async Task WriteJsonAsync(HttpListenerResponse res, int status, object payload)
-    {
-        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload, JsonOpts));
-        res.StatusCode = status;
-        res.ContentType = "application/json; charset=utf-8";
-        res.ContentLength64 = bytes.Length;
-        await res.OutputStream.WriteAsync(bytes);
-        res.Close();
-    }
-
-    private static int PickFreePort()
-    {
-        var l = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
-        l.Start();
-        var port = ((IPEndPoint)l.LocalEndpoint).Port;
-        l.Stop();
-        return port;
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(payload, Json);
+        response.StatusCode = status;
+        response.ContentType = "application/json; charset=utf-8";
+        response.ContentLength64 = bytes.Length;
+        await response.OutputStream.WriteAsync(bytes);
+        response.Close();
     }
 
     public void Dispose()
     {
-        _cts.Cancel();
-        if (_listener.IsListening) _listener.Stop();
+        _vault.Changed -= Touch;
+        _sentry.Changed -= Touch;
+        _stop.Cancel();
         _listener.Close();
-        _cts.Dispose();
     }
 }

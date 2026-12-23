@@ -1,10 +1,22 @@
-# Security Policy
+# Security
 
-## Local-Only Design
-- GameSave binds strictly to `127.0.0.1` (loopback only).
-- Mutating API endpoints enforce `Host` (`127.0.0.1`/`localhost`), `Origin` matching, and `Content-Type: application/json`.
-- All file reads, restores, and static asset serving validate child path containment to block path traversal (`..` or rooted paths).
-- Every blob is verified against its SHA-256 digest before restore or ZIP export.
+Please report problems privately with "Report a vulnerability" on the Security tab of the repository, not in an issue.
 
-## Reporting a Vulnerability
-Please report security issues privately via the repository's security advisory channel instead of opening a public issue.
+## What is protected, and how
+
+- **Other computers:** the server listens only on `127.0.0.1`.
+- **Other websites:** `Host` must be exactly the own address (against DNS rebinding). A foreign `Origin` or `Sec-Fetch-Site` gets
+  403, also when reading. Changes need `application/json`, so a plain form cannot send anything. There are no CORS headers.
+- **Files of the computer:** the page consists of a fixed list of files; no address becomes a path. A restore writes only inside
+  the save folder; names with `..`, drives, streams or tricky ends are refused. Links are not followed when reading.
+- **Save folder:** a restore removes files, so drives, whole profiles, Windows, network folders and the vault are refused.
+- **Names, notes and tags** are put into the page as text, never as HTML. The Content Security Policy allows no inline scripts.
+- **Contents** are checked against their SHA-256 before a restore, a comparison and an export.
+- **Two programs** cannot use a vault at the same time.
+
+GameSave sends nothing to the internet.
+
+## What is not protected
+
+- Other programs of the same user can use the page and read the vault. Backups are compressed, not encrypted.
+- SHA-256 finds damage, not a person who changes contents and catalogue together.

@@ -1,104 +1,144 @@
 using System.Diagnostics;
+using System.Net;
+using System.Text;
+using System.Text.Json;
 using GameSave.Core;
 
 namespace GameSave.App;
 
 public static class Program
 {
+    private const string Help = """
+        GameSave [options]
+          --port <number>   Port of the page (43210; 0 takes any free one)
+          --vault <folder>  Where backups are kept (the folder "vault" next to the program)
+          --sample          Create an invented game if the vault is empty
+          --no-browser      Do not open the page
+          --self-check      Start, test a backup and a restore in the vault given, stop
+        """;
+
     public static async Task<int> Main(string[] args)
     {
-        int port = 43210;
-        string vaultDir = Path.Combine(AppContext.BaseDirectory, "vault");
-        bool openBrowser = true;
-        bool selfCheck = false;
-        bool seedSample = false;
-
-        for (int i = 0; i < args.Length; i++)
+        Console.OutputEncoding = Encoding.UTF8;
+        var (port, folder, browser, check, sample) = (43210, Path.Combine(AppContext.BaseDirectory, "vault"), true, false, false);
+        for (var i = 0; i < args.Length; i += 1)
         {
             switch (args[i])
             {
-                case "--port" when i + 1 < args.Length && int.TryParse(args[i + 1], out var p):
-                    port = p; i++; break;
-                case "--vault" when i + 1 < args.Length:
-                    vaultDir = args[++i]; break;
-                case "--no-browser":
-                    openBrowser = false; break;
-                case "--self-check":
-                    selfCheck = true; openBrowser = false; port = 0; break;
-                case "--seed-sample":
-                    seedSample = true; break;
+                case "--port" when i + 1 < args.Length && int.TryParse(args[i + 1], out port) && port is >= 0 and <= 65535: i += 1; break;
+                case "--vault" when i + 1 < args.Length: folder = args[++i]; break;
+                case "--no-browser": browser = false; break;
+                case "--self-check": check = true; break;
+                case "--sample": sample = true; break;
+                default:
+                    Console.WriteLine(Help);
+                    return args[i] is "--help" or "-h" ? 0 : 2;
             }
         }
 
-        var webRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
-        Directory.CreateDirectory(vaultDir);
-
-        using var db = new VaultDatabase(Path.Combine(vaultDir, "gamesave.db"));
-        var blobs = new BlobStore(Path.Combine(vaultDir, "blobs"));
-        var engine = new SnapshotEngine(db, blobs);
-
-        if (seedSample && db.ListGames().Count == 0)
+        Vault vault;
+        try
         {
-            var sampleDir = Path.Combine(vaultDir, "sample-saves", "ChronoOdyssey");
-            Directory.CreateDirectory(sampleDir);
-            File.WriteAllText(Path.Combine(sampleDir, "slot1.sav"),
-                "CHRONO_ODYSSEY_SAVE_V1\nHero=Aria\nLevel=42\nZone=EmeraldCitadel\nGold=18450\n" + new string('A', 512));
-            File.WriteAllText(Path.Combine(sampleDir, "profile.cfg"), "difficulty=hard\nautosave=true\nchapter=7\n");
-            var g1 = db.AddGame("Chrono Odyssey (Sample)", "Steam", "1245620", "chrono.exe", sampleDir, true, 15);
-            var s1 = engine.CreateSnapshot(g1.Id, "Game Exit", "Chapter 7 — Emerald Citadel");
-            db.TogglePin(s1.Id);
-
-            // Second snapshot after normal progression
-            File.WriteAllText(Path.Combine(sampleDir, "slot1.sav"),
-                "CHRONO_ODYSSEY_SAVE_V1\nHero=Aria\nLevel=43\nZone=ObsidianKeep\nGold=21900\n" + new string('B', 640));
-            engine.CreateSnapshot(g1.Id, "Manual", "Before Final Boss");
-
-            // Simulate a crash-corrupted zero-byte save so the Anomaly Guard badge is visible
-            File.WriteAllText(Path.Combine(sampleDir, "slot1.sav"), "");
-            engine.CreateSnapshot(g1.Id, "Game Exit", "Crash Auto-Capture");
-
-            // Restore live file cleanly so sample folder stays valid
-            File.WriteAllText(Path.Combine(sampleDir, "slot1.sav"),
-                "CHRONO_ODYSSEY_SAVE_V1\nHero=Aria\nLevel=43\nZone=ObsidianKeep\nGold=21900\n" + new string('B', 640));
-
-            var sample2 = Path.Combine(vaultDir, "sample-saves", "StarfarerChronicles");
-            Directory.CreateDirectory(sample2);
-            File.WriteAllText(Path.Combine(sample2, "campaign.dat"), "SECTOR=9\nFLEET=6\n" + new string('X', 380));
-            var g2 = db.AddGame("Starfarer Chronicles (Sample)", "GOG", "1423049311", "starfarer.exe", sample2, true, 10);
-            engine.CreateSnapshot(g2.Id, "Scheduled", "Daily Auto-Backup");
-
-            var audit = blobs.AuditAllBlobs();
-            db.RecordAudit(audit);
+            vault = new Vault(folder);
         }
-
-        using var server = new LocalWebServer(db, blobs, engine, vaultDir, webRoot, port);
-        server.Start();
-        Console.WriteLine($"GameSave running at {server.BaseUrl}");
-
-        if (selfCheck)
+        catch (Problem e) when (e.Key == "vaultInUse")
         {
-            using var http = new HttpClient();
-            var resp = await http.GetAsync($"{server.BaseUrl}/api/state");
-            resp.EnsureSuccessStatusCode();
-            var body = await resp.Content.ReadAsStringAsync();
-            if (!body.Contains("\"version\":\"1.0.0\""))
-                throw new InvalidOperationException("Self-check payload mismatch.");
-            Console.WriteLine("GAMESAVE_SELF_CHECK_OK");
+            var url = $"http://127.0.0.1:{port}";
+            if (!await IsGameSaveAsync(url)) return Fail("Another GameSave is using this vault, but not at this port.");
+            Console.WriteLine($"GameSave is already running at {url}");
+            if (browser) Open(url);
             return 0;
         }
-
-        if (openBrowser)
+        catch (Problem e)
         {
-            try
+            return Fail(e.Key switch
             {
-                Process.Start(new ProcessStartInfo(server.BaseUrl) { UseShellExecute = true });
-            }
-            catch { /* headless or restricted environment */ }
+                "vaultTooNew" => "This vault was written by a newer version of GameSave. Nothing was changed.",
+                "catalogueDamaged" => $"The catalogue of this vault is damaged. Nothing was changed. File: {Path.Combine(folder, "gamesave.db")}",
+                _ => e.Message,
+            });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Fail($"The vault cannot be written: {e.Message} Choose another folder with --vault.");
         }
 
-        var tcs = new TaskCompletionSource();
-        Console.CancelKeyPress += (_, e) => { e.Cancel = true; tcs.TrySetResult(); };
-        await tcs.Task;
+        using (vault)
+        {
+            if (vault.RecoverAll() is > 0 and var recovered) Console.WriteLine($"An interrupted restore was undone for {recovered} game(s).");
+            if (sample && vault.Games().Count == 0) await Samples.CreateAsync(vault);
+            using var sentry = new Sentry(vault);
+            LocalWebServer server;
+            try
+            {
+                server = new LocalWebServer(vault, sentry, Path.Combine(AppContext.BaseDirectory, "wwwroot"), check ? 0 : port);
+            }
+            catch (HttpListenerException)
+            {
+                return Fail($"Port {port} is used by another program. Choose another one with --port.");
+            }
+            using (server)
+            {
+                if (check) return await CheckAsync(vault, server);
+                sentry.Sync();
+                Console.WriteLine($"GameSave is running at {server.BaseUrl} and watches the save folders. Press Ctrl+C to stop.");
+                if (browser) Open(server.BaseUrl);
+                var end = new TaskCompletionSource();
+                Console.CancelKeyPress += (_, e) =>
+                {
+                    e.Cancel = true;
+                    end.TrySetResult();
+                };
+                await end.Task;
+            }
+        }
         return 0;
+    }
+
+    private static int Fail(string message)
+    {
+        Console.Error.WriteLine(message);
+        return 1;
+    }
+
+    private static void Open(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or PlatformNotSupportedException)
+        {
+            Console.WriteLine($"Please open {url} in your browser.");
+        }
+    }
+
+    private static async Task<bool> IsGameSaveAsync(string url)
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(3) };
+            using var state = JsonDocument.Parse(await http.GetStringAsync($"{url}/api/state"));
+            return state.RootElement.GetProperty("app").GetString() == "GameSave";
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Proves that a package works: backup, damage, restore and the page.</summary>
+    private static async Task<int> CheckAsync(Vault vault, LocalWebServer server)
+    {
+        if (vault.Games().Count > 0) return Fail("The self-check needs an empty vault.");
+        var game = await Samples.CreateAsync(vault);
+        var good = vault.Snapshots(game.Id).First(s => s.Warning is null);
+        var result = await vault.RestoreAsync(good.Id);
+        var same = vault.Compare(good.Id, null);
+        using var http = new HttpClient();
+        var page = await http.GetStringAsync(server.BaseUrl);
+        var ok = result.Written == 1 && same is { Added: 0, Removed: 0, Changed: 0, Moved: 0 } && page.Contains("GameSave") && await IsGameSaveAsync(server.BaseUrl);
+        Console.WriteLine(ok ? $"GAMESAVE_SELF_CHECK_OK {LocalWebServer.Version}" : "The self-check failed.");
+        return ok ? 0 : 1;
     }
 }
