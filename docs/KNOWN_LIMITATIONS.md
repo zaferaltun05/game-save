@@ -18,4 +18,3 @@
   the search with invented files.
 - A real power loss. It is simulated with the state of the folder before each step.
 - Windows 10, Windows on ARM, other systems than Windows, Firefox and Safari, screen readers.
-- The CI workflow has not run yet, because the project was never pushed.
