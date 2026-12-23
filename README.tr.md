@@ -34,7 +34,8 @@ kadar saklar, iki kayıt arasındaki farkı gösterir ve eski bir kaydı ya tama
 
 ## Başlatma
 
-**Paket (Windows, 64 bit):** ZIP dosyasını aç ve `GameSave.exe` dosyasını çalıştır. Kurulum gerekmez. Sayfa
+**Paket (Windows, 64 bit):** ZIP dosyasını [sürümler sayfasından](https://github.com/zaferaltun05/game-save/releases) indir,
+`SHA256SUMS.txt` ile karşılaştır, aç ve `GameSave.exe` dosyasını çalıştır. Program imzalı değildir; SmartScreen uyarabilir. Kurulum gerekmez. Sayfa
 `http://127.0.0.1:43210` adresinde açılır. Siyah pencereyi açık bırak: GameSave yalnızca çalışırken izler. Yedekler programın
 yanındaki `vault` klasöründedir.
 

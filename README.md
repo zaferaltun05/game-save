@@ -34,7 +34,8 @@ ever, shows what is different between two saves and puts an old one back complet
 
 ## Start
 
-**Package (Windows, 64 bit):** unpack the ZIP and start `GameSave.exe`. Nothing has to be installed. The page opens at
+**Package (Windows, 64 bit):** download the ZIP from the [releases page](https://github.com/zaferaltun05/game-save/releases),
+compare it with `SHA256SUMS.txt`, unpack it and start `GameSave.exe`. It is not code-signed, so SmartScreen may show a warning. Nothing has to be installed. The page opens at
 `http://127.0.0.1:43210`; keep the black window open, because GameSave watches only while it runs. Backups lie in the folder
 `vault` next to the program.
 
