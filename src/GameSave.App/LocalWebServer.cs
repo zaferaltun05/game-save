@@ -98,6 +98,14 @@ public sealed class LocalWebServer : IDisposable
         response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
         try
         {
+            // Only files have an answer to HEAD. The others would fail, because that answer must not have a body.
+            var path = request.Url?.AbsolutePath ?? "/";
+            if (request.HttpMethod == "HEAD" && (IsForeign(request, path) || !_files.ContainsKey(path)))
+            {
+                response.StatusCode = IsForeign(request, path) ? 403 : path.StartsWith("/api/", StringComparison.Ordinal) ? 405 : 404;
+                response.Close();
+                return;
+            }
             try
             {
                 await AnswerAsync(request, response);
@@ -116,13 +124,18 @@ public sealed class LocalWebServer : IDisposable
         }
     }
 
+    /// <summary>Against other websites, also under a name of their own that leads to 127.0.0.1.</summary>
+    private bool IsForeign(HttpListenerRequest request, string path)
+    {
+        var site = request.Headers["Sec-Fetch-Site"];
+        var opened = path == "/" && request.Headers["Sec-Fetch-Mode"] == "navigate"; // a link to the page is harmless
+        return request.UserHostName != $"127.0.0.1:{Port}" || (request.Headers["Origin"] is { } origin && origin != BaseUrl) || (site is not (null or "same-origin" or "none") && !opened);
+    }
+
     private async Task AnswerAsync(HttpListenerRequest request, HttpListenerResponse response)
     {
         var path = request.Url?.AbsolutePath ?? "/";
-        // Against other websites, also under a name of their own that leads to 127.0.0.1.
-        var site = request.Headers["Sec-Fetch-Site"];
-        var opened = path == "/" && request.Headers["Sec-Fetch-Mode"] == "navigate"; // a link to the page is harmless
-        if (request.UserHostName != $"127.0.0.1:{Port}" || (request.Headers["Origin"] is { } origin && origin != BaseUrl) || (site is not (null or "same-origin" or "none") && !opened))
+        if (IsForeign(request, path))
         {
             await SendAsync(response, 403, new { error = "foreign" });
             return;

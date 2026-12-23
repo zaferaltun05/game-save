@@ -20,6 +20,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
     foreach ($file in 'README.md', 'README.tr.md', 'LICENSE', 'CHANGELOG.md', 'SECURITY.md', 'THIRD_PARTY_NOTICES.md') { Copy-Item (Join-Path $root $file) (Join-Path $stage $name) }
     Copy-Item (Join-Path $root 'docs') (Join-Path $stage "$name\docs") -Recurse
+    New-Item -ItemType Directory -Force (Join-Path $stage "$name\assets") | Out-Null
+    Copy-Item (Join-Path $root 'assets\logo.svg') (Join-Path $stage "$name\assets")
 
     # Fixed order and time, so that the same files always give the same ZIP.
     if (Test-Path $zip) { Remove-Item $zip }

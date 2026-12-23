@@ -73,6 +73,8 @@ public sealed class ServerTests : Place
     {
         var revision = (await Call("GET", "/api/state")).Body.GetProperty("revision").GetString();
         Assert.Equal(204, (await Call("GET", $"/api/state?since={revision}")).Status);
+        foreach (var (path, status) in new[] { ("/", 200), ("/nothing.js", 404), ("/api/state", 405) })
+            Assert.StartsWith($"HTTP/1.1 {status} ", await Raw($"HEAD {path} HTTP/1.1\nHost: 127.0.0.1:{_server.Port}\nConnection: close\n\n"));
         Vault.AddGame(new GameInput("X", "", "", Saves));
         Assert.Equal(200, (await Call("GET", $"/api/state?since={revision}")).Status);
     }

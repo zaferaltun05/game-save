@@ -18,5 +18,6 @@ GameSave sends nothing to the internet.
 
 ## What is not protected
 
-- Other programs of the same user can use the page and read the vault. Backups are compressed, not encrypted.
+- There is no sign-in. Other programs and other accounts on this computer can use the page while GameSave runs, also to
+  restore and delete. Programs of the same user can read the vault. Backups are compressed, not encrypted.
 - SHA-256 finds damage, not a person who changes contents and catalogue together.
